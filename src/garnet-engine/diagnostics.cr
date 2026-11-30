@@ -1,0 +1,1 @@
+require "garnet-runtime/diagnostics"

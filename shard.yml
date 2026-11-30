@@ -1,0 +1,75 @@
+name: garnet-engine
+description: Garnet modular game engine
+version: 1.0.0
+crystal: ">= 1.19.1"
+license: MIT
+authors:
+  - Stephen Belanger <admin@stephenbelanger.com>
+
+# `require "garnet-engine"` (portable core) needs the runtime, input, scene,
+# content, color, math and ECS shards. `garnet-engine/desktop` adds GLFW and
+# OpenGL (plus Vulkan or AppKit Metal behind -Dgarnet_vulkan/-Dgarnet_metal),
+# and `garnet-engine/ios` adds Metal. `garnet-engine/authored_scene_activation`
+# uses SceneData.
+dependencies:
+  garnet-runtime:
+    path: ../runtime
+  garnet-input:
+    path: ../input
+  garnet-content:
+    path: ../content
+  garnet-scene:
+    path: ../scene
+  garnet-scene-data:
+    path: ../scene-data
+  garnet-graphics:
+    path: ../graphics
+  garnet-color:
+    path: ../color
+  garnet-ecs:
+    path: ../ecs
+  garnet-math:
+    path: ../math
+  kino:
+    path: ../kino
+  garnet-renderer-gl:
+    path: ../renderer-gl
+  garnet-platform-glfw:
+    path: ../platform-glfw
+  glfw:
+    path: ../glfw.cr
+
+development_dependencies:
+  garnet-animation:
+    path: ../animation
+  garnet-audio:
+    path: ../audio
+  garnet-model-gltf:
+    path: ../model-gltf
+  garnet-model-scene:
+    path: ../model-scene
+  garnet-physics-scene:
+    path: ../physics-scene
+  garnet-physics3d:
+    path: ../physics3d
+  garnet-renderer-metal:
+    path: ../renderer-metal
+  garnet-storage:
+    path: ../storage
+  garnet-text:
+    path: ../text
+  garnet-text-harfbuzz:
+    path: ../text-harfbuzz
+  garnet-text-system:
+    path: ../text-system
+  garnet-ui:
+    path: ../ui
+  garnet-vector:
+    path: ../vector
+  harfbuzz:
+    path: ../harfbuzz.cr
+  # Optional desktop backends for garnet-engine/desktop.
+  appkit:
+    path: ../appkit.cr
+  garnet-platform-glfw-vulkan:
+    path: ../platform-glfw-vulkan
