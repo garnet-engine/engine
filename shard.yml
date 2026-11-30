@@ -13,63 +13,92 @@ authors:
 # uses SceneData.
 dependencies:
   garnet-runtime:
-    path: ../runtime
+    github: garnet-engine/runtime
+    branch: main
   garnet-input:
-    path: ../input
+    github: garnet-engine/input
+    branch: main
   garnet-content:
-    path: ../content
+    github: garnet-engine/content
+    branch: main
   garnet-scene:
-    path: ../scene
+    github: garnet-engine/scene
+    branch: main
   garnet-scene-data:
-    path: ../scene-data
+    github: garnet-engine/scene-data
+    branch: main
   garnet-graphics:
-    path: ../graphics
+    github: garnet-engine/graphics
+    branch: main
   garnet-color:
-    path: ../color
+    github: garnet-engine/color
+    branch: main
   garnet-ecs:
-    path: ../ecs
+    github: garnet-engine/ecs
+    branch: main
   garnet-math:
-    path: ../math
+    github: garnet-engine/math
+    branch: main
   kino:
-    path: ../kino
+    github: garnet-engine/kino
+    branch: main
   garnet-renderer-gl:
-    path: ../renderer-gl
+    github: garnet-engine/renderer-gl
+    branch: main
   garnet-platform-glfw:
-    path: ../platform-glfw
+    github: garnet-engine/platform-glfw
+    branch: main
   glfw:
-    path: ../glfw.cr
+    github: garnet-engine/glfw.cr
+    branch: main
 
 development_dependencies:
   garnet-animation:
-    path: ../animation
+    github: garnet-engine/animation
+    branch: main
   garnet-audio:
-    path: ../audio
+    github: garnet-engine/audio
+    branch: main
   garnet-model-gltf:
-    path: ../model-gltf
+    github: garnet-engine/model-gltf
+    branch: main
   garnet-model-scene:
-    path: ../model-scene
+    github: garnet-engine/model-scene
+    branch: main
   garnet-physics-scene:
-    path: ../physics-scene
+    github: garnet-engine/physics-scene
+    branch: main
   garnet-physics3d:
-    path: ../physics3d
+    github: garnet-engine/physics3d
+    branch: main
   garnet-renderer-metal:
-    path: ../renderer-metal
+    github: garnet-engine/renderer-metal
+    branch: main
   garnet-storage:
-    path: ../storage
+    github: garnet-engine/storage
+    branch: main
   garnet-text:
-    path: ../text
+    github: garnet-engine/text
+    branch: main
   garnet-text-harfbuzz:
-    path: ../text-harfbuzz
+    github: garnet-engine/text-harfbuzz
+    branch: main
   garnet-text-system:
-    path: ../text-system
+    github: garnet-engine/text-system
+    branch: main
   garnet-ui:
-    path: ../ui
+    github: garnet-engine/ui
+    branch: main
   garnet-vector:
-    path: ../vector
+    github: garnet-engine/vector
+    branch: main
   harfbuzz:
-    path: ../harfbuzz.cr
+    github: garnet-engine/harfbuzz.cr
+    branch: main
   # Optional desktop backends for garnet-engine/desktop.
   appkit:
-    path: ../appkit.cr
+    github: garnet-engine/appkit.cr
+    branch: main
   garnet-platform-glfw-vulkan:
-    path: ../platform-glfw-vulkan
+    github: garnet-engine/platform-glfw-vulkan
+    branch: main
