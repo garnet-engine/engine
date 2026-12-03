@@ -95,3 +95,10 @@ jobs:
           CRYSTAL_PATH="src;$(crystal env CRYSTAL_PATH)" crystal build spec/*_spec.cr -o bin/spec.exe
           test -f bin/glfw3.dll
           ./bin/spec.exe
+
+      - name: Run Direct3D 12 desktop spec on WARP
+        env:
+          GARNET_D3D12_WARP: "1"
+        run: |
+          CRYSTAL_PATH="src;$(crystal env CRYSTAL_PATH)" crystal build -Dgarnet_d3d12 spec/desktop_spec.cr -o bin/desktop-d3d12-spec.exe
+          ./bin/desktop-d3d12-spec.exe

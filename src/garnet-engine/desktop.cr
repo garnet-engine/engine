@@ -9,6 +9,9 @@ require "./app/window"
 {% if (flag?(:garnet_vulkan) || flag?(:garnet_backend_vulkan)) %}
   require "garnet-platform-glfw-vulkan"
 {% end %}
+{% if (flag?(:garnet_d3d12) || flag?(:garnet_backend_d3d12)) %}
+  require "garnet-platform-glfw-d3d12"
+{% end %}
 {% if (flag?(:garnet_metal) || flag?(:garnet_backend_metal)) %}
   require "garnet-renderer-metal"
   require "appkit"
@@ -41,10 +44,11 @@ module Garnet::App
   # Teardown order is fixed: the world closes (plugins release GPU objects
   # while the renderer lives), then the renderer, input callbacks and window.
   #
-  # While running, the window (`Platform::GLFWHost`, `Platform::VulkanGLFWHost`
-  # or `AppKit::MetalWindow`), the concrete renderer (`OpenGL::Renderer`,
-  # `Vulkan::Renderer` or `Metal::Renderer`) and the `App::Presenter` are
-  # world resources, for custom passes.
+  # While running, the window (`Platform::GLFWHost`, `Platform::VulkanGLFWHost`,
+  # `Platform::D3D12GLFWHost` or `AppKit::MetalWindow`), the concrete renderer
+  # (`OpenGL::Renderer`, `Vulkan::Renderer`, `D3D12::Renderer` or
+  # `Metal::Renderer`) and the `App::Presenter` are world resources, for custom
+  # passes.
   #
   # The window's mode, size, vsync and minimum size live in the `App::Window`
   # resource and follow `Garnet::Settings#display` when the World has
@@ -52,11 +56,11 @@ module Garnet::App
   # hide and hold the pointer for mouse look; `Mouse#delta` keeps reporting
   # relative movement.
   #
-  # Backends: OpenGL by default. Compile with `-Dgarnet_vulkan` or
-  # `-Dgarnet_metal` (or the `garnet` CLI's `-Dgarnet_backend_vulkan` /
-  # `-Dgarnet_backend_metal`) to include Vulkan or AppKit Metal and make it the
-  # default; `backend:` selects among the compiled ones. `-Dgarnet_no_gl`
-  # omits OpenGL.
+  # Backends: OpenGL by default. Compile with `-Dgarnet_vulkan`, `-Dgarnet_d3d12`
+  # or `-Dgarnet_metal` (or the `garnet` CLI's `-Dgarnet_backend_vulkan` /
+  # `-Dgarnet_backend_d3d12` / `-Dgarnet_backend_metal`) to include Vulkan,
+  # Direct3D 12 or AppKit Metal and make it the default; `backend:` selects
+  # among the compiled ones. `-Dgarnet_no_gl` omits OpenGL.
   class Desktop
     include Garnet::Plugin
 
@@ -65,17 +69,23 @@ module Garnet::App
       OpenGL
       Vulkan
       Metal
+      D3D12
+
+      def d3d12? : Bool
+        self == D3D12
+      end
     end
 
     # Backend used when none is given.
-    DEFAULT_BACKEND = {% if (flag?(:garnet_metal) || flag?(:garnet_backend_metal)) %}Backend::Metal{% elsif (flag?(:garnet_vulkan) || flag?(:garnet_backend_vulkan)) %}Backend::Vulkan{% else %}Backend::OpenGL{% end %}
+    DEFAULT_BACKEND = {% if (flag?(:garnet_metal) || flag?(:garnet_backend_metal)) %}Backend::Metal{% elsif (flag?(:garnet_d3d12) || flag?(:garnet_backend_d3d12)) %}Backend::D3D12{% elsif (flag?(:garnet_vulkan) || flag?(:garnet_backend_vulkan)) %}Backend::Vulkan{% else %}Backend::OpenGL{% end %}
 
     # Reports whether *backend* was compiled in.
     def self.available?(backend : Backend) : Bool
       case backend
-      in .open_gl? then {{ !flag?(:garnet_no_gl) }}
-      in .vulkan?  then {{ (flag?(:garnet_vulkan) || flag?(:garnet_backend_vulkan)) }}
-      in .metal?   then {{ (flag?(:garnet_metal) || flag?(:garnet_backend_metal)) && flag?(:darwin) }}
+      in .open_gl?      then {{ !flag?(:garnet_no_gl) }}
+      in .vulkan?       then {{ (flag?(:garnet_vulkan) || flag?(:garnet_backend_vulkan)) }}
+      in .metal?        then {{ (flag?(:garnet_metal) || flag?(:garnet_backend_metal)) && flag?(:darwin) }}
+      in Backend::D3D12 then {{ (flag?(:garnet_d3d12) || flag?(:garnet_backend_d3d12)) && flag?(:win32) }}
       end
     end
 
@@ -136,7 +146,7 @@ module Garnet::App
         raise Error.new("#{@backend} backend is not compiled in; build with -Dgarnet_#{@backend.to_s.downcase.sub("opengl", "gl")}")
       end
       if @pipelined && @backend.open_gl?
-        raise Error.new("App::Desktop pipelined: true needs the Metal or Vulkan backend. OpenGL keeps its context on the main thread, so submission can't move to a render thread; drop pipelined: or build with -Dgarnet_metal / -Dgarnet_vulkan")
+        raise Error.new("App::Desktop pipelined: true needs the Metal, Vulkan or D3D12 backend. OpenGL keeps its context on the main thread, so submission can't move to a render thread; drop pipelined: or build with -Dgarnet_metal / -Dgarnet_vulkan / -Dgarnet_d3d12")
       end
       world.require_plugin(Input::Plugin)
       world.resource(Scene::Screen) { Scene::Screen.new }
@@ -250,6 +260,20 @@ module Garnet::App
             else
               renderer = Metal::Renderer.new
               drive(world, AppKitWindow.new(window, world), MetalPresenter.new(window, renderer), window, renderer)
+            end
+          end
+        {% end %}
+      in Desktop::Backend::D3D12
+        {% if (flag?(:garnet_d3d12) || flag?(:garnet_backend_d3d12)) %}
+          Platform::D3D12GLFWHost.open(width, height, app.title, visible: visible, renderer: !app.pipelined?) do |host|
+            vsync = ->(on : Bool) { host.vsync = on; nil }
+            if app.pipelined?
+              # The renderer (device, queue, swapchain) is created on and
+              # owned by the render thread; GLFW stays on main.
+              presenter = PipelinedPresenter.new(-> { host.create_renderer; D3D12Presenter.new(host, owns_renderer: true).as(Presenter) })
+              drive(world, GLFWWindow.new(host.window, world, vsync), presenter, host, nil)
+            else
+              drive(world, GLFWWindow.new(host.window, world, vsync), D3D12Presenter.new(host), host, host.renderer)
             end
           end
         {% end %}
@@ -427,6 +451,50 @@ module Garnet::App
       # With *owns_renderer*, `#close` closes the host's renderer (a render
       # thread created it); otherwise the host closes it when its block exits.
       def initialize(@host : Platform::VulkanGLFWHost, *, @owns_renderer : Bool = false)
+      end
+
+      def submit(frame : Frame) : Nil
+        renderer = @host.renderer
+        texture = renderer.render(frame.drawing, Graphics::RenderTarget.new(frame.width, frame.height))
+        # The frame carries the framebuffer size, so no window call is needed
+        # here and this also works on a render thread.
+        renderer.present(texture, frame.present_width, frame.present_height)
+        renderer.collect
+        @last = texture
+      end
+
+      def readback : Graphics::Image?
+        @last.try { |texture| @host.renderer.readback(texture) }
+      end
+
+      def render_to_image(drawing : Graphics::Drawing, width : Int32, height : Int32) : Graphics::Image?
+        renderer = @host.renderer
+        texture = renderer.render(drawing, Graphics::RenderTarget.new(width, height))
+        renderer.readback(texture)
+      end
+
+      def close : Nil
+        @last = nil
+        @host.close_renderer if @owns_renderer
+      end
+
+      protected def cache : Graphics::ResidentCache?
+        @host.renderer?
+      end
+    end
+  {% end %}
+
+  {% if (flag?(:garnet_d3d12) || flag?(:garnet_backend_d3d12)) %}
+    # Submits frames to Direct3D 12 and presents to the GLFW DXGI swapchain.
+    #
+    # Thread affinity: Direct3D 12 queues may be used from another thread, but
+    # GLFW event polling and the swapchain's window stay on the main thread.
+    class D3D12Presenter < Presenter
+      @last : Graphics::Texture?
+
+      # With *owns_renderer*, `#close` closes the host's renderer (a render
+      # thread created it); otherwise the host closes it when its block exits.
+      def initialize(@host : Platform::D3D12GLFWHost, *, @owns_renderer : Bool = false)
       end
 
       def submit(frame : Frame) : Nil
