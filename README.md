@@ -38,7 +38,8 @@ default `:move` action in about 30 lines, its iOS entry point, and the
   `App::Screenshot`), scene activation, navigation and `Garnet::Prelude`. It
   loads no window system or GPU backend.
 - `require "garnet-engine/desktop"` adds `App::Desktop` (GLFW + OpenGL by
-  default; Vulkan and AppKit Metal behind `-Dgarnet_vulkan` / `-Dgarnet_metal`).
+  default; Vulkan, Direct3D 12 and AppKit Metal behind `-Dgarnet_vulkan` /
+  `-Dgarnet_d3d12` / `-Dgarnet_metal`).
 - `require "garnet-engine/ios"` adds `App::IOS` over the shared UIKit host.
 
 ### Prelude
@@ -313,8 +314,10 @@ shared portal edges. Game code owns baking and agent steering.
 
 ### Windows
 
-`garnet-engine/desktop` runs on Windows with the OpenGL backend (and Vulkan
-with `-Dgarnet_vulkan` and the Vulkan SDK). Crystal links with MSVC there,
+`garnet-engine/desktop` runs on Windows with the OpenGL backend, Vulkan
+(`-Dgarnet_vulkan` and the Vulkan SDK) or Direct3D 12 (`-Dgarnet_d3d12`, using
+Windows' built-in D3D12/DXGI/D3DCompiler libraries and WARP when no GPU is
+present). Crystal links with MSVC there,
 so install Visual Studio 2022 Build Tools ("Desktop development with C++")
 and GLFW 3.4's prebuilt binaries (`glfw-3.4.bin.WIN64.zip`), adding its
 `lib-vc2022` folder to `CRYSTAL_LIBRARY_PATH` (`;`-separated). `opengl32.dll`

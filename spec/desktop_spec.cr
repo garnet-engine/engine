@@ -46,6 +46,41 @@ describe Garnet::App::Desktop do
     world.resource(Garnet::FramePolicy).pause_when_unfocused?.should be_false
     world.close
   end
+
+  it "reports D3D12 backend availability matching platform and compile flags" do
+    expected = {{ (flag?(:garnet_d3d12) || flag?(:garnet_backend_d3d12)) && flag?(:win32) }}
+    Garnet::App::Desktop.available?(Garnet::App::Desktop::Backend::D3D12).should eq(expected)
+  end
+
+  {% if (flag?(:garnet_d3d12) || flag?(:garnet_backend_d3d12)) && flag?(:win32) %}
+    it "runs a capture through the Direct3D 12 backend" do
+      captured = nil.as(Garnet::Graphics::Image?)
+      capture = Garnet::App::Capture.new(frames: 3, hidden: true)
+      capture.on_finish do |w|
+        captured = w.resource(Garnet::App::Presenter).readback
+      end
+      world = built(
+        capture: capture,
+        desktop: Garnet::App::Desktop.new(
+          width: 160,
+          height: 120,
+          backend: Garnet::App::Desktop::Backend::D3D12,
+          clear_color: Garnet::Color.new(0.25_f32, 0.5_f32, 0.75_f32),
+          capture_from_env: false,
+        ),
+      )
+      world.run
+      image = captured.should_not be_nil
+      image.width.should be > 0
+      image.height.should be > 0
+      offset = ((image.height // 2) * image.width + (image.width // 2)) * 4
+      bytes = image.bytes
+      bytes[offset].to_i.should be_close(64, 4)
+      bytes[offset + 1].to_i.should be_close(128, 4)
+      bytes[offset + 2].to_i.should be_close(191, 4)
+      bytes[offset + 3].should eq(255_u8)
+    end
+  {% end %}
 end
 
 describe Garnet::App::Window do

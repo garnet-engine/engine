@@ -102,3 +102,6 @@ development_dependencies:
   garnet-platform-glfw-vulkan:
     github: garnet-engine/platform-glfw-vulkan
     branch: main
+  garnet-platform-glfw-d3d12:
+    github: garnet-engine/platform-glfw-d3d12
+    branch: main
