@@ -24,7 +24,9 @@ module Garnet
     # scene-data schemas, project/scene loader, and spatial trigger runtime).
     #
     # When `garnet-engine/desktop` is loaded and *window* is `true`, also
-    # includes `Garnet::App::Desktop` so `World#run` opens a native window.
+    # includes `Garnet::App::Desktop` so `World#run` opens a native window
+    # (`Garnet::App::IOS` with `garnet-engine/ios`, `Garnet::App::Android`
+    # with `garnet-engine/android`).
     def initialize(*,
                    project_dir : String? = nil,
                    scene : String? = nil,
@@ -79,6 +81,14 @@ module Garnet
             clear_color: clear_color,
             gc_policy: gc_policy,
             pipelined: pipelined,
+          ))
+        end
+      {% elsif Garnet::App.has_constant?(:Android) %}
+        if window
+          add(Garnet::App::Android.new(
+            virtual_size: virtual_size,
+            clear_color: clear_color,
+            gc_policy: gc_policy,
           ))
         end
       {% end %}
