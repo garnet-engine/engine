@@ -23,6 +23,12 @@ module Garnet
     # Creates a portable/headless default plugin group (input, 3D scene pipeline,
     # scene-data schemas, project/scene loader, and spatial trigger runtime).
     #
+    # With `garnet-physics3d-scene` loaded, also installs
+    # `Physics3D::Scene::Plugin`, the one collision system (colliders,
+    # triggers, and the obstacles character movement collides with). With
+    # `garnet-physics3d-scene/scene_data` loaded, `SceneData::SchemaPlugin`
+    # also registers `garnet.collider3d` and `garnet.rigid_body3d`.
+    #
     # When `garnet-engine/desktop` is loaded and *window* is `true`, also
     # includes `Garnet::App::Desktop` so `World#run` opens a native window
     # (`Garnet::App::IOS` with `garnet-engine/ios`, `Garnet::App::Android`
@@ -103,7 +109,9 @@ module Garnet
         scene_source: scene_source,
       ))
       add(Garnet::SceneData::TriggersPlugin.new)
-      add(Garnet::Scene::Collision3DPlugin.new)
+      {% if Garnet.has_constant?(:Physics3D) && Garnet::Physics3D.has_constant?(:Scene) %}
+        add(Garnet::Physics3D::Scene::Plugin.new)
+      {% end %}
       add(Garnet::Scene::Terrain3DPlugin.new(texture_resolver: resolved_tex))
       add(Garnet::Scene::WaterPlane3DPlugin.new)
       add(Garnet::Scene::Foliage3DPlugin.new(texture_resolver: resolved_tex))

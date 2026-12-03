@@ -1,6 +1,7 @@
 require "spec"
 require "file_utils"
 require "../src/garnet-engine/default_plugins"
+require "garnet-physics3d-scene/scene_data"
 
 describe "Phase 3 World3D data components and swappable plugins" do
   it "loads terrain, water, foliage, particles, shafts, collision, character, flipbook, camera follow, and atmosphere from .scene.json" do
@@ -167,6 +168,9 @@ describe "Phase 3 World3D data components and swappable plugins" do
       sampler.sample_height(world, 0.0_f32, 0.0_f32).not_nil!.should be_close(1.0_f32, 0.01_f32)
       sampler.sample_height(world, 0.0_f32, 10.0_f32).not_nil!.should be_close(2.0_f32, 0.01_f32)
       collision = world.resource(Garnet::Scene::CollisionWorld3D)
+      # Version 1 collider documents load as physics colliders, which answer movement queries.
+      inst["pillar"][Garnet::Physics3D::Scene::Collider].shape.box?.should be_true
+      world.resource?(Garnet::Scene::Obstacles3D).should be_a(Garnet::Physics3D::Scene::Obstacles)
       # On pier deck: elevated to 1.5 above terrain's 1.0
       collision.sample_ground_y(world, 0.0_f32, 0.0_f32, 1.5_f32).should be_close(1.5_f32, 0.01_f32)
       # Rotated OBB collider blocks its center
