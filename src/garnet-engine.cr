@@ -13,3 +13,12 @@ require "./garnet-engine/app"
 require "./garnet-engine/scene_activation"
 require "./garnet-engine/navigation"
 require "./garnet-engine/prelude"
+
+{% if flag?(:win32) %}
+  # Load DbgHelp's debug info for backtraces now, on the main thread, while
+  # the program starts. Crystal 1.19.1 loads it lazily at the first `raise`.
+  # When that first raise happens on another thread, such as the audio
+  # thread finding no output device, while a GPU driver starts up, the lazy
+  # load can fail and re-enter itself until that thread's stack overflows.
+  Exception::CallStack.load_debug_info
+{% end %}
