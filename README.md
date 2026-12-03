@@ -103,6 +103,15 @@ and held in the window while it has focus, and `Mouse#delta` keeps reporting
 relative movement. A running `App::Capture` never pauses for lost focus,
 whatever the plugin order.
 
+Gamepad rumble requested through `Input::Devices#haptics` (or
+`Gamepad#rumble`) plays after each frame on the GLFW hosts: XInput on
+Windows, GameController haptics on macOS and SDL's drivers with
+`gamepads: :sdl` (see the `garnet-platform-glfw` README). The AppKit Metal
+window has no gamepads yet. Pen tablets report pressure, tilt and the
+eraser through `Mouse#pressure`, `#tilt_x`, `#tilt_y` and `#pointer_type` on
+macOS (GLFW and AppKit windows) and Windows; a mouse reads pressure 1 while
+its left button is down.
+
 ### Rendering
 
 Plugins submit drawings in logical coordinates to `Scene::RenderQueue` during
@@ -200,8 +209,11 @@ in about 16 ms against 81 ms for PNG, for bulk captures.
 `App::IOS` runs a world on the shared UIKit host in `native/ios/host.m`; a
 game needs no Objective-C. The host forwards lifecycle and audio-session
 interruptions (`HostEvent` through `Lifecycle`, so `Audio::Plugin` follows
-them), touches in points (mapped to logical units), full standard gamepads
-through GameController, and optional gravity (`App::IOS.new(motion: true)`,
+them), touches in points (mapped to logical units), Apple Pencil touches with
+pressure and tilt (every coalesced sample; `Touch#pointer`), full standard
+gamepads through GameController that rumble through `Devices#haptics`
+(GameController haptics with CoreHaptics loaded on demand, iOS 14+), and
+optional gravity (`App::IOS.new(motion: true)`,
 CoreMotion loaded on demand) into `Devices#motion`. All callbacks run on the
 main thread, which also owns the world and Metal submission. Link the Crystal
 object with `host.m` and UIKit, QuartzCore, Metal, GameController and AVFAudio.
@@ -413,7 +425,11 @@ and confirm a drawable reached the display.
 ## Reusable iOS host
 
 Prefer `App::IOS` (above). For custom hosts, `garnet-engine/ios_host` and `engine/native/ios/host.m` provide the UIKit and
-Metal display loop. Pass lifecycle, frame, touch and controller callbacks.
+Metal display loop. Pass lifecycle, frame, touch and controller callbacks;
+`Garnet::IOS.main` also takes an optional `pen:` callback for Apple Pencil
+samples (`Garnet::IOS.pencil` converts force, altitude and azimuth to
+`Input::PointerInfo`). `Garnet::IOS.haptic_features` and
+`Garnet::IOS.rumble` drive controller rumble directly.
 Callbacks execute on UIKit's main thread. Frame callbacks receive drawable
 pixels and borrowed Metal pointers. Touches use UIKit points. Use
 `Garnet::IOS.display_scale` to convert between them.

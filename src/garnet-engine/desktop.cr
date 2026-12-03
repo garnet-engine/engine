@@ -372,6 +372,7 @@ module Garnet::App
 
     def after_frame(world : World) : Nil
       @input.sync_cursor
+      @input.sync_haptics
     end
 
     def close : Nil
@@ -691,7 +692,8 @@ module Garnet::App
                    when 2 then Input::MouseButton::Middle
                    else        Input::MouseButton.from_value?(event.button) || return
                    end
-          @devices.mouse_button(button, event.kind.mouse_down? ? Input::Transition::Press : Input::Transition::Release, modifiers)
+          @devices.mouse_button(button, event.kind.mouse_down? ? Input::Transition::Press : Input::Transition::Release, modifiers,
+            AppKitWindow.pointer(event))
         in .mouse_move? then point(event)
         in .scroll?     then @devices.scroll(event.dx, event.dy)
         in .text?       then event.character.try { |character| @devices.text(character) }
@@ -709,7 +711,20 @@ module Garnet::App
           @point_x, @point_y = event.x, event.y
         end
         x, y = @viewport.to_logical(@point_x, @point_y)
-        @devices.mouse_move(x, y)
+        @devices.mouse_move(x, y, AppKitWindow.pointer(event))
+      end
+
+      # The pointing device behind a mouse event: `Input::PointerInfo::MOUSE`
+      # for a mouse (`Input::Devices` fills in its pressure), or a tablet
+      # pen's or eraser's pressure, tilt and proximity.
+      def self.pointer(event : AppKit::Event) : Input::PointerInfo
+        case event.pointer_type
+        in .pen?, .eraser?
+          Input::PointerInfo.pen(event.pressure, event.tilt_x, event.tilt_y,
+            eraser: event.pointer_type.eraser?, in_range: event.in_range)
+        in .touch? then Input::PointerInfo::TOUCH
+        in .mouse? then Input::PointerInfo::MOUSE
+        end
       end
 
       # Maps a macOS virtual key code (`kVK_*`) to a neutral key.
