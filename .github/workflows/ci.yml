@@ -92,6 +92,7 @@ jobs:
         env:
           GALLIUM_DRIVER: llvmpipe
         run: |
+          set -x
           mkdir -p bin
           cp "$RUNNER_TEMP"/mesa/x64/*.dll bin/
           CRYSTAL_PATH="src;$(crystal env CRYSTAL_PATH)" crystal build spec/*_spec.cr -o bin/spec.exe
