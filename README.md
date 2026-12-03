@@ -200,7 +200,7 @@ directly to any Crystal `IO`, and `App::VideoCamera` attaches a recorder or live
 stream to any `Camera2D` or `Camera3D` entity at any resolution.
 `GARNET_CAPTURE_RECORD=path` saves the input of a session as a tape, `GARNET_CAPTURE_REALTIME=1` keeps the wall clock and
 `GARNET_CAPTURE_VISIBLE=1` shows the window. `App::Screenshot.write(image, path)`
-writes a fast PNG (zlib level 1 by default, `Screenshot.png_level`), QOI or PPM,
+writes a fast PNG (zlib level 1 by default; pass `level:` for another), QOI or PPM,
 picked by the extension, from any renderer readback. QOI writes a 1920×1200 frame
 in about 16 ms against 81 ms for PNG, for bulk captures.
 

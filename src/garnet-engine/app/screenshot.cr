@@ -6,7 +6,7 @@ module Garnet::App
   #
   # The file extension picks the format:
   #
-  # - `.png`: 8-bit RGB PNG, compressed at `png_level`. The default,
+  # - `.png`: 8-bit RGB PNG, compressed at the `level:` argument. The default,
   #   `FAST_PNG_LEVEL`, is about twice as fast as zlib's default level for
   #   files about 5% larger.
   # - `.qoi`: [QOI](https://qoiformat.org), lossless, about 5x faster than
@@ -23,11 +23,9 @@ module Garnet::App
   # | QOI | 16 ms | 3.6 MB |
   # | PPM | 1.4 ms | 6.9 MB |
   module Screenshot
-    # zlib level `.png` files use unless `png_level` is changed.
+    # zlib level `.png` files use unless a call passes `level:` (0, store,
+    # to 9, smallest).
     FAST_PNG_LEVEL = Compress::Deflate::BEST_SPEED
-
-    # zlib compression level for `.png` files, from 0 (store) to 9 (smallest).
-    class_property png_level : Int32 = FAST_PNG_LEVEL
 
     # An output format, chosen by file extension.
     enum Format
@@ -91,7 +89,7 @@ module Garnet::App
     end
 
     # Writes *image* to *path* in the `Format` its extension names.
-    def self.write(image : Graphics::Image, path : Path | String, *, level : Int32 = png_level) : Nil
+    def self.write(image : Graphics::Image, path : Path | String, *, level : Int32 = FAST_PNG_LEVEL) : Nil
       Dir.mkdir_p(File.dirname(path.to_s))
       File.open(path, "wb") do |io|
         case Format.for(path)
@@ -103,7 +101,7 @@ module Garnet::App
     end
 
     # Writes *image* as an 8-bit RGB PNG compressed at zlib *level*.
-    def self.write_png(image : Graphics::Image, io : IO, *, level : Int32 = png_level) : Nil
+    def self.write_png(image : Graphics::Image, io : IO, *, level : Int32 = FAST_PNG_LEVEL) : Nil
       unless Compress::Deflate::NO_COMPRESSION <= level <= Compress::Deflate::BEST_COMPRESSION
         raise ArgumentError.new("PNG compression level must be within 0..9, got #{level}")
       end

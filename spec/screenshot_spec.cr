@@ -114,7 +114,7 @@ describe Garnet::App::Screenshot do
   end
 
   it "compresses PNGs at the fast level by default and accepts any zlib level" do
-    Garnet::App::Screenshot.png_level.should eq(Compress::Deflate::BEST_SPEED)
+    Garnet::App::Screenshot::FAST_PNG_LEVEL.should eq(Compress::Deflate::BEST_SPEED)
     image = picture(64, 64) { |x, y| {(x * 4).to_u8, (y * 4).to_u8, ((x + y) * 2).to_u8} }
     expected = Bytes.new(64 * (1 + 64 * 3))
     rgb = Garnet::App::Screenshot.rgb(image)
@@ -126,6 +126,11 @@ describe Garnet::App::Screenshot do
       io.size
     end
     sizes[0].should be > sizes[1]
+    default = IO::Memory.new
+    fast = IO::Memory.new
+    Garnet::App::Screenshot.write_png(image, default)
+    Garnet::App::Screenshot.write_png(image, fast, level: Compress::Deflate::BEST_SPEED)
+    default.to_slice.should eq(fast.to_slice)
     expect_raises(ArgumentError, /0..9/) { Garnet::App::Screenshot.write_png(image, IO::Memory.new, level: 10) }
   end
 end
