@@ -78,7 +78,7 @@ jobs:
       - name: Install ffmpeg
         run: choco install ffmpeg --no-progress -y
 
-      # The specs link two dependencies' native libraries: garnet-audio's
+      # The specs link dependencies' native libraries: garnet-audio's
       # (video_capture_spec mixes audio through it) and garnet-layout's Yoga
       # (garnet-ui lays out through it). The other postinstalls build
       # libraries no spec here links, so they are skipped.
@@ -87,6 +87,12 @@ jobs:
           shards install --skip-postinstall
           (cd lib/garnet-audio && cmake -P native/build.cmake)
           (cd lib/garnet-layout && crystal run native/build.cr)
+
+      # garnet-physics3d's Rapier library backs DefaultPlugins' collision.
+      # cmd, not Git Bash: bash's /usr/bin/link.exe would shadow MSVC's linker.
+      - name: Build garnet-physics3d's native library
+        shell: cmd
+        run: cargo build --locked --release --manifest-path lib\garnet-physics3d\native\Cargo.toml
 
       - name: Run specs against Mesa llvmpipe
         env:

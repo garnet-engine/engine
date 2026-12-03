@@ -71,6 +71,9 @@ development_dependencies:
   garnet-physics3d:
     github: garnet-engine/physics3d
     branch: main
+  garnet-physics3d-scene:
+    github: garnet-engine/physics3d-scene
+    branch: main
   garnet-renderer-metal:
     github: garnet-engine/renderer-metal
     branch: main
