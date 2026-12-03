@@ -19,6 +19,7 @@ module Garnet::IOS
 
     alias Gamepad = Int32, Bool, UInt16, Float32* -> Void
     alias Motion = Float32, Float32, Float32 -> Void
+    alias Pen = UInt64, Int32, Float32, Float32, Float32, Float32, Float32 -> Void
 
     struct Callbacks
       lifecycle : Lifecycle
@@ -26,6 +27,7 @@ module Garnet::IOS
       touch : Touch
       gamepad : Gamepad
       motion : Motion
+      pen : Pen
     end
 
     fun run = garnet_ios_run(lifecycle : Lifecycle, frame : Frame, touch : Touch, controller : Controller) : Int32
@@ -33,6 +35,8 @@ module Garnet::IOS
     fun enable_motion = garnet_ios_enable_motion(enabled : Bool)
     fun display_scale = garnet_ios_display_scale : Float32
     fun request_audio_activation = garnet_ios_request_audio_activation
+    fun haptic_features = garnet_ios_haptic_features(id : Int32) : Int32
+    fun rumble = garnet_ios_rumble(id : Int32, low : Float32, high : Float32, left : Float32, right : Float32, seconds : Float64)
 
     struct MotionSample
       gravity : StaticArray(Float32, 3)
@@ -119,10 +123,14 @@ module Garnet::IOS
   #
   # *gamepad* receives a `Garnet::Input::GamepadButton` mask and six axes in
   # `GamepadSample` layout (a null pointer on disconnect); *motion* receives
-  # the gravity vector in g once `enable_motion` is on.
+  # the gravity vector in g once `enable_motion` is on. *pen*, when given,
+  # receives Apple Pencil samples instead of *touch*: the touch id, phase,
+  # position, force (0 to 1), altitude and azimuth in radians (see
+  # `IOS.pencil`), with every coalesced sample of a move.
   def self.main(lifecycle : Native::Lifecycle, frame : Native::Frame, touch : Native::Touch,
-                gamepad : Native::Gamepad, motion : Native::Motion) : Int32
-    callbacks = Native::Callbacks.new(lifecycle: lifecycle, frame: frame, touch: touch, gamepad: gamepad, motion: motion)
+                gamepad : Native::Gamepad, motion : Native::Motion, pen : Native::Pen? = nil) : Int32
+    callbacks = Native::Callbacks.new(lifecycle: lifecycle, frame: frame, touch: touch, gamepad: gamepad, motion: motion,
+      pen: pen || Native::Pen.new(Pointer(Void).null, Pointer(Void).null))
     Native.main(pointerof(callbacks))
   end
 
@@ -133,6 +141,18 @@ module Garnet::IOS
 
   def self.display_scale : Float32
     Native.display_scale
+  end
+
+  # `Garnet::Input::HapticFeatures` bits of controller *id* (from the
+  # gamepad callback): GameController haptics on iOS 14+, else none.
+  def self.haptic_features(id : Int32) : Int32
+    Native.haptic_features(id)
+  end
+
+  # Plays rumble strengths (0 to 1) on controller *id* for *seconds*,
+  # replacing its current effect; zero seconds stops it.
+  def self.rumble(id : Int32, low : Float32, high : Float32, left : Float32, right : Float32, seconds : Float64) : Nil
+    Native.rumble(id, low, high, left, right, seconds)
   end
 
   # A game which owns streaming playback can reacquire its audio session.

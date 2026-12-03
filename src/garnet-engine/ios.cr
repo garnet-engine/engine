@@ -1,6 +1,7 @@
 require "../garnet-engine"
 require "garnet-renderer-metal"
 require "./ios_host"
+require "./ios_pencil"
 
 module Garnet::App
   # iOS application host: UIKit, a Metal drawable per frame, touch, game
@@ -15,8 +16,10 @@ module Garnet::App
   #
   # Link `engine/native/ios/host.m`; no per-game Objective-C is needed.
   # Touches arrive in `Input::Devices` in logical units (points, or the
-  # virtual resolution), controllers as standard gamepads, and gravity in
-  # `Devices#motion` when *motion* is on. UIKit lifecycle and audio-session
+  # virtual resolution), Apple Pencil touches with pen pressure and tilt,
+  # controllers as standard gamepads that rumble through `Devices#haptics`
+  # (GameController haptics, iOS 14+), and gravity in `Devices#motion` when
+  # *motion* is on. UIKit lifecycle and audio-session
   # interruptions become `HostEvent`s dispatched to `Lifecycle` immediately,
   # so `Audio::Plugin` stops and resumes with the app. All callbacks run on
   # UIKit's main thread, which is also the world and Metal submission thread.
@@ -103,6 +106,19 @@ module Garnet::App
     end
   end
 
+  # Plays `Input::Haptics` requests on controllers through the native host.
+  class IOSHaptics
+    include Input::HapticOutput
+
+    def haptic_features(device : Int32) : Input::HapticFeatures
+      Input::HapticFeatures.new(Garnet::IOS.haptic_features(device).to_u8!)
+    end
+
+    def rumble(device : Int32, rumble : Input::Rumble) : Nil
+      Garnet::IOS.rumble(device, rumble.low, rumble.high, rumble.left_trigger, rumble.right_trigger, rumble.duration.total_seconds)
+    end
+  end
+
   # Runs UIKit and advances the world from its display link.
   class IOSDriver
     include Garnet::Driver
@@ -111,6 +127,8 @@ module Garnet::App
     @runtime : Runtime?
     @presenter : Presenter?
     @axes = StaticArray(Float32, 6).new(0_f32)
+    @pads = [] of Int32
+    @haptics = Input::HapticsDriver.new(IOSHaptics.new)
 
     def initialize(@app : IOS)
     end
@@ -132,7 +150,10 @@ module Garnet::App
         ->(width : Int32, height : Int32, drawable : Void*, surface : Void*) { IOSDriver.current.frame(width, height, drawable, surface) },
         ->(id : UInt64, phase : Int32, x : Float32, y : Float32) { IOSDriver.current.touch(id, phase, x, y) },
         ->(id : Int32, connected : Bool, buttons : UInt16, axes : Float32*) { IOSDriver.current.gamepad(id, connected, buttons, axes) },
-        ->(x : Float32, y : Float32, z : Float32) { IOSDriver.current.motion(x, y, z) })
+        ->(x : Float32, y : Float32, z : Float32) { IOSDriver.current.motion(x, y, z) },
+        ->(id : UInt64, phase : Int32, x : Float32, y : Float32, force : Float32, altitude : Float32, azimuth : Float32) {
+          IOSDriver.current.pen(id, phase, x, y, force, altitude, azimuth)
+        })
       shutdown
     end
 
@@ -186,6 +207,7 @@ module Garnet::App
       policy = world.resource(FramePolicy)
       advanced = (delta = policy.fixed_delta) ? runtime.step(delta) : runtime.frame
       presenter.target(Pointer(Void).null, Pointer(Void).null)
+      @haptics.sync(world.resource(Input::Devices).haptics, @pads, focused: runtime.foreground?)
       world.frame_boundary if advanced
       if world.exiting?
         shutdown
@@ -201,13 +223,22 @@ module Garnet::App
     end
 
     # :nodoc:
+    def pen(id : UInt64, phase : Int32, x : Float32, y : Float32, force : Float32, altitude : Float32, azimuth : Float32) : Nil
+      world = @world || return
+      lx, ly = world.resource(Viewport).to_logical(x, y)
+      world.resource(Input::Devices).touch(id, Input::TouchPhase.new(phase), lx, ly, Garnet::IOS.pencil(force, altitude, azimuth))
+    end
+
+    # :nodoc:
     def gamepad(id : Int32, connected : Bool, buttons : UInt16, axes : Float32*) : Nil
       devices = @world.try(&.resource(Input::Devices)) || return
       if connected && !axes.null?
         6.times { |index| @axes[index] = axes[index] }
         devices.gamepad(id, Input::GamepadSample.new(buttons, @axes))
+        @pads << id unless @pads.includes?(id)
       else
         devices.disconnect_gamepad(id)
+        @pads.delete(id)
       end
     end
 
@@ -219,6 +250,7 @@ module Garnet::App
     private def shutdown : Nil
       world = @world || return
       @world = nil
+      @haptics.stop
       @runtime.try &.handle(:close)
       world.close
       @presenter.try &.close

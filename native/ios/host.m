@@ -1,5 +1,6 @@
 #include <mach/mach.h>
 #import <AVFAudio/AVFAudio.h>
+#import <CoreHaptics/CoreHaptics.h>
 #import <CoreMotion/CoreMotion.h>
 #include <dlfcn.h>
 #import <GameController/GameController.h>
@@ -42,6 +43,9 @@ static void (*controller)(int32_t, bool, uint32_t, float, float);
 // and axes follow Garnet::Input::GamepadSample (stick Y down, triggers -1..1).
 static void (*gamepad)(int32_t, bool, uint16_t, const float *);
 static void (*motion)(float, float, float);
+// Apple Pencil samples: touch id, phase, position, force (0 to 1), altitude
+// and azimuth in radians. Without it Pencil touches go to the touch callback.
+static void (*pen)(uint64_t, int32_t, float, float, float, float, float);
 static __weak UIView *currentSurface;
 static atomic_bool audioActivationPending;
 static bool motionRequested;
@@ -53,6 +57,7 @@ typedef struct {
     void (*touch)(uint64_t, int32_t, float, float);
     void (*gamepad)(int32_t, bool, uint16_t, const float *);
     void (*motion)(float, float, float);
+    void (*pen)(uint64_t, int32_t, float, float, float, float, float);
 } GarnetIOSCallbacks;
 
 // Requests gravity samples through the motion callback while the app is active.
@@ -174,18 +179,142 @@ static void sampleMotion(UIWindowScene *scene) {
     layer.drawableSize = CGSizeMake(round(self.bounds.size.width * scale), round(self.bounds.size.height * scale));
 }
 
-- (void)forwardTouches:(NSSet<UITouch *> *)touches phase:(int32_t)phase {
-    if (!touch) return;
+- (void)forwardTouches:(NSSet<UITouch *> *)touches event:(UIEvent *)event phase:(int32_t)phase {
     for (UITouch *item in touches) {
-        CGPoint point = [item locationInView:self];
-        touch((uint64_t)(uintptr_t)(__bridge void *)item, phase, (float)point.x, (float)point.y);
+        uint64_t identifier = (uint64_t)(uintptr_t)(__bridge void *)item;
+        if (pen && item.type == UITouchTypePencil) {
+            // Coalesced samples keep the Pencil's full 240 Hz stroke between frames.
+            NSArray<UITouch *> *samples = phase == TouchMove ? [event coalescedTouchesForTouch:item] : nil;
+            for (UITouch *sample in samples.count ? samples : @[item]) {
+                CGPoint point = [sample locationInView:self];
+                CGFloat maximum = sample.maximumPossibleForce;
+                bool lifted = phase == TouchEnd || phase == TouchCancel;
+                float force = lifted ? 0 : maximum > 0 ? (float)(sample.force / maximum) : 1;
+                pen(identifier, phase, (float)point.x, (float)point.y, force, (float)sample.altitudeAngle,
+                    (float)[sample azimuthAngleInView:self]);
+            }
+        } else if (touch) {
+            CGPoint point = [item locationInView:self];
+            touch(identifier, phase, (float)point.x, (float)point.y);
+        }
     }
 }
 
-- (void)touchesBegan:(NSSet<UITouch *> *)items withEvent:(UIEvent *)event { [self forwardTouches:items phase:TouchBegin]; }
-- (void)touchesMoved:(NSSet<UITouch *> *)items withEvent:(UIEvent *)event { [self forwardTouches:items phase:TouchMove]; }
-- (void)touchesEnded:(NSSet<UITouch *> *)items withEvent:(UIEvent *)event { [self forwardTouches:items phase:TouchEnd]; }
-- (void)touchesCancelled:(NSSet<UITouch *> *)items withEvent:(UIEvent *)event { [self forwardTouches:items phase:TouchCancel]; }
+- (void)touchesBegan:(NSSet<UITouch *> *)items withEvent:(UIEvent *)event { [self forwardTouches:items event:event phase:TouchBegin]; }
+- (void)touchesMoved:(NSSet<UITouch *> *)items withEvent:(UIEvent *)event { [self forwardTouches:items event:event phase:TouchMove]; }
+- (void)touchesEnded:(NSSet<UITouch *> *)items withEvent:(UIEvent *)event { [self forwardTouches:items event:event phase:TouchEnd]; }
+- (void)touchesCancelled:(NSSet<UITouch *> *)items withEvent:(UIEvent *)event { [self forwardTouches:items event:event phase:TouchCancel]; }
+@end
+
+
+// Bits match Garnet::Input::HapticFeatures.
+enum { HapticRumble = 1, HapticTriggerRumble = 2 };
+
+// CoreHaptics loads on demand so apps that never rumble need not link it.
+static NSString *hapticConstant(const char *name) {
+    static void *library;
+    if (!library) library = dlopen("/System/Library/Frameworks/CoreHaptics.framework/CoreHaptics", RTLD_LAZY);
+    NSString *__unsafe_unretained *address = library ? (NSString *__unsafe_unretained *)dlsym(library, name) : NULL;
+    return address ? *address : nil;
+}
+
+// A pattern of one continuous event of the given intensity and sharpness (0 to 1).
+static CHHapticPattern *hapticPattern(float intensity, float sharpness, double seconds) API_AVAILABLE(ios(13.0)) {
+    NSString *intensityID = hapticConstant("CHHapticEventParameterIDHapticIntensity");
+    NSString *sharpnessID = hapticConstant("CHHapticEventParameterIDHapticSharpness");
+    NSString *continuous = hapticConstant("CHHapticEventTypeHapticContinuous");
+    Class parameterClass = NSClassFromString(@"CHHapticEventParameter"), eventClass = NSClassFromString(@"CHHapticEvent");
+    Class patternClass = NSClassFromString(@"CHHapticPattern");
+    if (!intensityID || !sharpnessID || !continuous || !parameterClass || !eventClass || !patternClass) return nil;
+    NSArray *parameters = @[[[parameterClass alloc] initWithParameterID:intensityID value:MIN(MAX(intensity, 0), 1)],
+        [[parameterClass alloc] initWithParameterID:sharpnessID value:MIN(MAX(sharpness, 0), 1)]];
+    CHHapticEvent *event = [[eventClass alloc] initWithEventType:continuous parameters:parameters relativeTime:0 duration:seconds];
+    return [[patternClass alloc] initWithEvents:@[event] parameters:@[] error:NULL];
+}
+
+// Rumble for one controller through GameController haptics. Controllers with
+// handle motors (Xbox, DualShock, DualSense) play the low-frequency strength
+// on the left handle and the high-frequency one on the right; others play the
+// stronger on their default locality. Xbox trigger motors are separate.
+API_AVAILABLE(ios(14.0))
+@interface GarnetPadHaptics : NSObject
+@property(nonatomic, readonly) int32_t features;
+- (instancetype)initWithController:(GCController *)controller;
+- (void)playLow:(float)low high:(float)high left:(float)left right:(float)right seconds:(double)seconds;
+- (void)stop;
+@end
+
+@implementation GarnetPadHaptics {
+    NSMutableDictionary<NSString *, CHHapticEngine *> *_engines;
+    NSMutableArray<id<CHHapticPatternPlayer>> *_players;
+}
+
+- (instancetype)initWithController:(GCController *)controller {
+    if (!(self = [super init])) return nil;
+    _engines = [NSMutableDictionary new];
+    _players = [NSMutableArray new];
+    GCDeviceHaptics *haptics = controller.haptics;
+    if (!haptics || !hapticConstant("CHHapticEventTypeHapticContinuous")) return self;
+    NSSet<GCHapticsLocality> *localities = haptics.supportedLocalities;
+    if ([localities containsObject:GCHapticsLocalityLeftHandle] && [localities containsObject:GCHapticsLocalityRightHandle]) {
+        [self addEngine:haptics key:@"low" locality:GCHapticsLocalityLeftHandle];
+        [self addEngine:haptics key:@"high" locality:GCHapticsLocalityRightHandle];
+    } else {
+        [self addEngine:haptics key:@"body" locality:GCHapticsLocalityDefault];
+    }
+    if ([localities containsObject:GCHapticsLocalityLeftTrigger] && [localities containsObject:GCHapticsLocalityRightTrigger]) {
+        [self addEngine:haptics key:@"left_trigger" locality:GCHapticsLocalityLeftTrigger];
+        [self addEngine:haptics key:@"right_trigger" locality:GCHapticsLocalityRightTrigger];
+    }
+    if (_engines[@"low"] || _engines[@"body"]) _features |= HapticRumble;
+    if (_engines[@"left_trigger"] && _engines[@"right_trigger"]) _features |= HapticTriggerRumble;
+    return self;
+}
+
+- (void)addEngine:(GCDeviceHaptics *)haptics key:(NSString *)key locality:(GCHapticsLocality)locality {
+    CHHapticEngine *engine = [haptics createEngineWithLocality:locality];
+    if (!engine) return;
+    // The system stops engines when the app backgrounds; restart on reset.
+    __weak CHHapticEngine *weakEngine = engine;
+    engine.resetHandler = ^{ [weakEngine startAndReturnError:NULL]; };
+    if ([engine startAndReturnError:NULL]) _engines[key] = engine;
+}
+
+- (void)start:(NSString *)key intensity:(float)intensity sharpness:(float)sharpness seconds:(double)seconds {
+    CHHapticEngine *engine = _engines[key];
+    if (!engine || intensity <= 0) return;
+    CHHapticPattern *pattern = hapticPattern(intensity, sharpness, seconds);
+    id<CHHapticPatternPlayer> player = pattern ? [engine createPlayerWithPattern:pattern error:NULL] : nil;
+    if (!player) return;
+    if (![player startAtTime:0 error:NULL]) {
+        // A stopped engine (after a suspend) starts again on demand.
+        if (![engine startAndReturnError:NULL] || ![player startAtTime:0 error:NULL]) return;
+    }
+    [_players addObject:player];
+}
+
+- (void)playLow:(float)low high:(float)high left:(float)left right:(float)right seconds:(double)seconds {
+    [self stop];
+    if (seconds <= 0) return;
+    if (_engines[@"body"]) {
+        [self start:@"body" intensity:MAX(low, high) sharpness:high > low ? 0.8f : 0.3f seconds:seconds];
+    } else {
+        [self start:@"low" intensity:low sharpness:0.3f seconds:seconds];
+        [self start:@"high" intensity:high sharpness:0.8f seconds:seconds];
+    }
+    [self start:@"left_trigger" intensity:left sharpness:0.5f seconds:seconds];
+    [self start:@"right_trigger" intensity:right sharpness:0.5f seconds:seconds];
+}
+
+- (void)stop {
+    for (id<CHHapticPatternPlayer> player in _players) [player stopAtTime:0 error:NULL];
+    [_players removeAllObjects];
+}
+
+- (void)dealloc {
+    [self stop];
+    for (CHHapticEngine *engine in _engines.allValues) [engine stopWithCompletionHandler:nil];
+}
 @end
 
 @interface GarnetIOSScene : UIResponder <UIWindowSceneDelegate>
@@ -196,7 +325,12 @@ static void sampleMotion(UIWindowScene *scene) {
 @property(nonatomic) int32_t nextController;
 @property(nonatomic) BOOL drawableAvailable;
 @property(nonatomic, strong) CMMotionManager *motionManager;
+// GarnetPadHaptics by controller id, made on first use.
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, id> *haptics;
 @end
+
+// The connected scene, for the rumble functions Crystal calls.
+static __weak GarnetIOSScene *currentScene;
 
 @implementation GarnetIOSScene
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
@@ -218,6 +352,8 @@ static void sampleMotion(UIWindowScene *scene) {
     self.window.rootViewController = root;
     [self.window makeKeyAndVisible];
     self.controllers = [NSMapTable strongToStrongObjectsMapTable];
+    self.haptics = [NSMutableDictionary new];
+    currentScene = self;
     self.displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(drawFrame)];
     self.displayLink.paused = YES;
     [self.displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
@@ -268,7 +404,22 @@ static void sampleMotion(UIWindowScene *scene) {
     [NSNotificationCenter.defaultCenter removeObserver:self];
     [self setSurfaceAvailable:NO];
     lifecycle(Close);
+    [self.haptics removeAllObjects];
     currentSurface = nil;
+}
+
+- (id)padHaptics:(int32_t)identifier {
+    if (@available(iOS 14.0, *)) {
+        id existing = self.haptics[@(identifier)];
+        if (existing) return existing;
+        for (GCController *item in self.controllers.keyEnumerator) {
+            if ([self.controllers objectForKey:item].intValue != identifier) continue;
+            GarnetPadHaptics *created = [[GarnetPadHaptics alloc] initWithController:item];
+            self.haptics[@(identifier)] = created;
+            return created;
+        }
+    }
+    return nil;
 }
 
 - (void)audioSessionChanged:(NSNotification *)notification {
@@ -288,6 +439,7 @@ static void sampleMotion(UIWindowScene *scene) {
             int32_t identifier = [self.controllers objectForKey:item].intValue;
             if (controller) controller(identifier, false, 0, 0, 0);
             if (gamepad) gamepad(identifier, false, 0, NULL);
+            [self.haptics removeObjectForKey:@(identifier)];
             [self.controllers removeObjectForKey:item];
         }
     }
@@ -357,6 +509,24 @@ static int32_t garnet_ios_start(void) {
     }
 }
 
+// Garnet::Input::HapticFeatures bits for a controller id from the gamepad callback.
+int32_t garnet_ios_haptic_features(int32_t identifier) {
+    if (@available(iOS 14.0, *)) {
+        GarnetPadHaptics *pad = [currentScene padHaptics:identifier];
+        return pad ? pad.features : 0;
+    }
+    return 0;
+}
+
+// Plays rumble strengths (0 to 1) on a controller for *seconds*, replacing
+// what it played before; zero seconds stops it.
+void garnet_ios_rumble(int32_t identifier, float low, float high, float left, float right, double seconds) {
+    if (@available(iOS 14.0, *)) {
+        GarnetPadHaptics *pad = [currentScene padHaptics:identifier];
+        [pad playLow:low high:high left:left right:right seconds:seconds];
+    }
+}
+
 // Legacy entry point: ten-button controller callback with the left stick.
 int32_t garnet_ios_run(void (*eventFn)(int32_t), void (*frameFn)(int32_t, int32_t, void *, void *),
     void (*touchFn)(uint64_t, int32_t, float, float), void (*controllerFn)(int32_t, bool, uint32_t, float, float)) {
@@ -374,5 +544,6 @@ int32_t garnet_ios_main(const GarnetIOSCallbacks *callbacks) {
     touch = callbacks->touch;
     gamepad = callbacks->gamepad;
     motion = callbacks->motion;
+    pen = callbacks->pen;
     return garnet_ios_start();
 }
