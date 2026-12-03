@@ -56,6 +56,9 @@ jobs:
         with:
           crystal: 1.19.1
 
+      # MSVC compiles garnet-audio's native library.
+      - uses: ilammy/msvc-dev-cmd@v1
+
       - name: Install GLFW
         run: |
           curl -fsSL -o glfw.zip "https://github.com/glfw/glfw/releases/download/${GLFW_VERSION}/glfw-${GLFW_VERSION}.bin.WIN64.zip"
@@ -71,19 +74,24 @@ jobs:
           curl -fsSL -o mesa.7z "https://github.com/pal1000/mesa-dist-win/releases/download/${MESA_VERSION}/mesa3d-${MESA_VERSION}-release-msvc.7z"
           7z x -y -o"$RUNNER_TEMP/mesa" mesa.7z > /dev/null
 
-      # Development dependencies' postinstalls build native libraries with
-      # make and CMake for the macOS job; the specs below link none of them.
-      - name: Install shards
-        run: shards install --skip-postinstall
+      # video_capture_spec encodes with ffmpeg and checks the result with ffprobe.
+      - name: Install ffmpeg
+        run: choco install ffmpeg --no-progress -y
 
-      # video_capture_spec mixes audio through garnet-audio's native
-      # library, which this job does not build.
+      # The specs link one development dependency's native library:
+      # garnet-audio's (video_capture_spec mixes audio through it). The other
+      # postinstalls build libraries no spec here links, so they are skipped.
+      - name: Install shards
+        run: |
+          shards install --skip-postinstall
+          cd lib/garnet-audio && cmake -P native/build.cmake
+
       - name: Run specs against Mesa llvmpipe
         env:
           GALLIUM_DRIVER: llvmpipe
         run: |
           mkdir -p bin
           cp "$RUNNER_TEMP"/mesa/x64/*.dll bin/
-          CRYSTAL_PATH="src;$(crystal env CRYSTAL_PATH)" crystal build $(ls spec/*_spec.cr | grep -v video_capture_spec) -o bin/spec.exe
+          CRYSTAL_PATH="src;$(crystal env CRYSTAL_PATH)" crystal build spec/*_spec.cr -o bin/spec.exe
           test -f bin/glfw3.dll
           ./bin/spec.exe
