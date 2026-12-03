@@ -320,6 +320,10 @@ and GLFW 3.4's prebuilt binaries (`glfw-3.4.bin.WIN64.zip`), adding its
 `lib-vc2022` folder to `CRYSTAL_LIBRARY_PATH` (`;`-separated). `opengl32.dll`
 exports only OpenGL 1.1 on Windows; `Platform::GLFWHost` installs GLFW's
 `glfwGetProcAddress` as the `GL.load` resolver, so nothing else is needed.
+Shards with native libraries build them with MSVC: make-based ones also need
+GNU make on `PATH` (`choco install make`), and `cmake -P` ones (such as
+garnet-audio) use the CMake that ships with the Visual Studio C++ tools.
+`App::Capture`'s video output runs `ffmpeg`, which must be on `PATH`.
 
 `garnet build` writes `<executable>.exe` with `glfw3.dll`, the Crystal
 runtime DLLs and any other imported DLLs beside it (see the
