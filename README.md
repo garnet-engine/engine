@@ -206,6 +206,42 @@ main thread, which also owns the world and Metal submission. Link the Crystal
 object with `host.m` and UIKit, QuartzCore, Metal, GameController and AVFAudio.
 The legacy `Garnet::IOS.run` callbacks remain available.
 
+### Android
+
+`App::Android` (`require "garnet-engine/android"`) runs a world in a
+NativeActivity. `DefaultPlugins` adds it when that file is loaded, so an
+Android entry looks like the desktop one:
+
+```crystal
+require "garnet-engine/android"
+require "./game"
+
+world = Garnet::World.new
+world.add_plugins(Garnet::DefaultPlugins.new)
+world.add_plugin(MyGame.new)
+world.run
+```
+
+`garnet build --target android` links the shared C host in
+`native/android/host.c`, so a game needs no Java or C. The host:
+
+- runs `android_main` on the NativeActivity glue's app thread. It copies the
+  APK's game files to internal storage, exports that directory as
+  `GARNET_PROJECT`, and calls Crystal's `main` on the same thread.
+- owns the event loop and a GLES 3 EGL context. The context survives a lost
+  window, so GPU resources live as long as the activity.
+- forwards pause, resume, window loss and low memory as `HostEvent`s.
+- forwards touches, mapped to logical units with the display density, and
+  hardware keys (keyboards, the D-pad) as `Input::Key`s.
+- sends Crystal's standard output and error to logcat under the `garnet` tag.
+
+All callbacks run on the app thread, which also owns the world and the GL
+context. Back finishes the activity unless the game handles it
+(`App::Android.new(handle_back: true)` delivers it as `Escape`). When the
+activity is destroyed the process exits, so every launch starts a fresh
+Crystal runtime. `Garnet::Android` exposes `files_dir`, `display_scale`,
+`vsync=`, `sdk_version` and `finish`.
+
 ### Legacy loop
 
 `Garnet::OpenGL::Loop` and `Garnet::OpenGL::Systems::Render`/`Input` in
