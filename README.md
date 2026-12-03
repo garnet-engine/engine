@@ -311,6 +311,23 @@ Y-up `Mesh` over authored walkable triangles. Grid queries return cells. Mesh
 queries locate triangles and return a corridor of triangle indices and their
 shared portal edges. Game code owns baking and agent steering.
 
+### Windows
+
+`garnet-engine/desktop` runs on Windows with the OpenGL backend (and Vulkan
+with `-Dgarnet_vulkan` and the Vulkan SDK). Crystal links with MSVC there,
+so install Visual Studio 2022 Build Tools ("Desktop development with C++")
+and GLFW 3.4's prebuilt binaries (`glfw-3.4.bin.WIN64.zip`), adding its
+`lib-vc2022` folder to `CRYSTAL_LIBRARY_PATH` (`;`-separated). `opengl32.dll`
+exports only OpenGL 1.1 on Windows; `Platform::GLFWHost` installs GLFW's
+`glfwGetProcAddress` as the `GL.load` resolver, so nothing else is needed.
+
+`garnet build` writes `<executable>.exe` with `glfw3.dll`, the Crystal
+runtime DLLs and any other imported DLLs beside it (see the
+[cli README](../cli/README.md#windows-builds)). Machines without a GPU
+driver, such as CI runners, can run it on Mesa's llvmpipe by placing its
+`opengl32.dll` beside the executable; the engine's Windows CI job runs the
+specs that way.
+
 ## Development
 
 See the [standalone release guide](../docs/release.md) for packaging an
