@@ -204,6 +204,23 @@ writes a fast PNG (zlib level 1 by default; pass `level:` for another), QOI or P
 picked by the extension, from any renderer readback. QOI writes a 1920×1200 frame
 in about 16 ms against 81 ms for PNG, for bulk captures.
 
+### Profiling sessions
+
+Builds compiled with `-Dgarnet_profile` (`garnet build --profiling`) record
+a profiling session (see the garnet-runtime README) and write a `.gprof`
+file on exit. The desktop, iOS and Android drivers install the recorder
+and `Garnet::RenderProfile` feeds it the renderer's passes from
+`FrameProfiler` and `GPUTimings`: CPU and GPU time, draws, instances and
+triangles. A pipelined renderer runs on its own thread, so its passes
+aren't recorded; frames, systems and memory still are.
+
+On desktop, `GARNET_PROFILE` names the file (default
+`garnet-profile-<time>.gprof` in the working directory). iOS writes to the
+app's `Documents` and Android to its files directory; both also save the
+session when the app is suspended, since the system may end it there. Open
+the file in the editor's Profiler (**Open Profile Session…**). Without the
+flag none of this is compiled.
+
 ### iOS
 
 `App::IOS` runs a world on the shared UIKit host in `native/ios/host.m`; a

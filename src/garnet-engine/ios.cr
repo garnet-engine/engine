@@ -125,6 +125,9 @@ module Garnet::App
     @@current : IOSDriver?
     @world : World?
     @runtime : Runtime?
+    {% if flag?(:garnet_profile) %}
+      @recorder : Profile::Recorder?
+    {% end %}
     @presenter : Presenter?
     @axes = StaticArray(Float32, 6).new(0_f32)
     @pads = [] of Int32
@@ -163,6 +166,11 @@ module Garnet::App
       event = HostEvent.from_value?(raw) || return
       runtime.handle(event)
       world.resource(Input::Devices).focus(runtime.foreground?) if event.resume? || event.suspend?
+      {% if flag?(:garnet_profile) %}
+        # The system may end a suspended app without warning, so save the
+        # session so far.
+        @recorder.try &.write if event.suspend?
+      {% end %}
       if event.memory_pressure?
         # Pipelined renderers belong to the render thread; their next
         # present sweeps instead.
@@ -176,6 +184,7 @@ module Garnet::App
     # :nodoc:
     def frame(width : Int32, height : Int32, drawable : Void*, surface : Void*) : Nil
       world, runtime = @world || return, @runtime || return
+      started = Time.instant
       presenter = @presenter ||= begin
         if @app.pipelined?
           created = PipelinedPresenter.new(-> { IOSPresenter.new.as(Presenter) },
@@ -193,6 +202,10 @@ module Garnet::App
           inline
         end
       end
+      {% if flag?(:garnet_profile) %}
+        @recorder ||= RenderProfile.install(world, presenter.as?(IOSPresenter).try(&.renderer),
+          directory: File.join(ENV["HOME"]? || ".", "Documents"))
+      {% end %}
       scale = Garnet::IOS.display_scale
       viewport = world.resource(Viewport)
       viewport.update(width / scale, height / scale, width, height)
@@ -208,7 +221,12 @@ module Garnet::App
       advanced = (delta = policy.fixed_delta) ? runtime.step(delta) : runtime.frame
       presenter.target(Pointer(Void).null, Pointer(Void).null)
       @haptics.sync(world.resource(Input::Devices).haptics, @pads, focused: runtime.foreground?)
-      world.frame_boundary if advanced
+      if advanced
+        world.frame_boundary
+        {% if flag?(:garnet_profile) %}
+          @recorder.try &.end_frame(world, started)
+        {% end %}
+      end
       if world.exiting?
         shutdown
         exit 0
@@ -252,6 +270,10 @@ module Garnet::App
       @world = nil
       @haptics.stop
       @runtime.try &.handle(:close)
+      {% if flag?(:garnet_profile) %}
+        @recorder.try &.close(world)
+        @recorder = nil
+      {% end %}
       world.close
       @presenter.try &.close
       @presenter = nil

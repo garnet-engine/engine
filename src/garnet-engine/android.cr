@@ -97,6 +97,9 @@ module Garnet::App
     @@current : AndroidDriver?
     @world : World?
     @runtime : Runtime?
+    {% if flag?(:garnet_profile) %}
+      @recorder : Profile::Recorder?
+    {% end %}
     @presenter : AndroidPresenter?
 
     def initialize(@app : Android)
@@ -128,6 +131,11 @@ module Garnet::App
       event = HostEvent.from_value?(raw) || return
       runtime.handle(event)
       world.resource(Input::Devices).focus(runtime.foreground?) if event.resume? || event.suspend?
+      {% if flag?(:garnet_profile) %}
+        # The system may end a suspended app without warning, so save the
+        # session so far.
+        @recorder.try &.write if event.suspend?
+      {% end %}
       if event.memory_pressure?
         @presenter.try &.renderer.collect
         world.request_collect(unmap: true)
@@ -138,19 +146,28 @@ module Garnet::App
     # :nodoc:
     def frame(width : Int32, height : Int32) : Nil
       world, runtime = @world || return, @runtime || return
+      started = Time.instant
       @presenter ||= begin
         created = AndroidPresenter.new
         world.add_resource(created.as(Presenter))
         world.add_resource(created.renderer)
         created
       end
+      {% if flag?(:garnet_profile) %}
+        @recorder ||= RenderProfile.install(world, @presenter.try(&.renderer), directory: Garnet::Android.files_dir)
+      {% end %}
       scale = Garnet::Android.display_scale
       viewport = world.resource(Viewport)
       viewport.update(width / scale, height / scale, width, height)
       viewport.apply(world.resource(Scene::Screen))
       policy = world.resource(FramePolicy)
       advanced = (delta = policy.fixed_delta) ? runtime.step(delta) : runtime.frame
-      world.frame_boundary if advanced
+      if advanced
+        world.frame_boundary
+        {% if flag?(:garnet_profile) %}
+          @recorder.try &.end_frame(world, started)
+        {% end %}
+      end
       Garnet::Android.finish if world.exiting?
     end
 
@@ -179,6 +196,10 @@ module Garnet::App
       world = @world || return
       @world = nil
       @runtime.try &.handle(:close)
+      {% if flag?(:garnet_profile) %}
+        @recorder.try &.close(world)
+        @recorder = nil
+      {% end %}
       world.close
       @presenter.try &.close
       @presenter = nil
