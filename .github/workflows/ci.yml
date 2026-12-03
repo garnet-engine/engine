@@ -78,13 +78,15 @@ jobs:
       - name: Install ffmpeg
         run: choco install ffmpeg --no-progress -y
 
-      # The specs link one development dependency's native library:
-      # garnet-audio's (video_capture_spec mixes audio through it). The other
-      # postinstalls build libraries no spec here links, so they are skipped.
+      # The specs link two dependencies' native libraries: garnet-audio's
+      # (video_capture_spec mixes audio through it) and garnet-layout's Yoga
+      # (garnet-ui lays out through it). The other postinstalls build
+      # libraries no spec here links, so they are skipped.
       - name: Install shards
         run: |
           shards install --skip-postinstall
-          cd lib/garnet-audio && cmake -P native/build.cmake
+          (cd lib/garnet-audio && cmake -P native/build.cmake)
+          (cd lib/garnet-layout && crystal run native/build.cr)
 
       - name: Run specs against Mesa llvmpipe
         env:
