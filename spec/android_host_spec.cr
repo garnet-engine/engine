@@ -30,4 +30,15 @@ describe Garnet::Android do
     Garnet::Android.modifiers(0x02 | 0x10000 | 0x100000 | 0x200000).should eq(
       Garnet::Input::Modifiers::Alt | Garnet::Input::Modifiers::Super | Garnet::Input::Modifiers::CapsLock | Garnet::Input::Modifiers::NumLock)
   end
+
+  it "matches the host's permission request results" do
+    host = File.read(File.join(__DIR__, "..", "native", "android", "host.c"))
+    values = host.match!(/enum \{ PermissionGranted = (-?\d+), PermissionRequested = (-?\d+), PermissionUndeclared = (-?\d+), PermissionFailed = (-?\d+) \}/)
+    Garnet::Android::Permission::Granted.value.should eq(values[1].to_i)
+    Garnet::Android::Permission::Requested.value.should eq(values[2].to_i)
+    Garnet::Android::Permission::Undeclared.value.should eq(values[3].to_i)
+    Garnet::Android::Permission::Failed.value.should eq(values[4].to_i)
+    # The host asks for the microphone at launch when the manifest declares it.
+    host.should contain(%(garnet_android_request_permission("android.permission.RECORD_AUDIO")))
+  end
 end

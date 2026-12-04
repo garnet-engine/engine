@@ -203,8 +203,7 @@ module Garnet::App
         end
       end
       {% if flag?(:garnet_profile) %}
-        @recorder ||= RenderProfile.install(world, presenter.as?(IOSPresenter).try(&.renderer),
-          directory: File.join(ENV["HOME"]? || ".", "Documents"))
+        @recorder ||= RenderProfile.install(world, presenter, directory: File.join(ENV["HOME"]? || ".", "Documents"))
       {% end %}
       scale = Garnet::IOS.display_scale
       viewport = world.resource(Viewport)

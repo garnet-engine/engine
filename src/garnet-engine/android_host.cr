@@ -24,6 +24,7 @@ module Garnet::Android
     fun display_scale = garnet_android_display_scale : Float32
     fun swap_interval = garnet_android_swap_interval(interval : Int32)
     fun sdk_version = garnet_android_sdk_version : Int32
+    fun request_permission = garnet_android_request_permission(permission : UInt8*) : Int32
   end
 
   # Runs the activity's event loop until it is destroyed, calling the
@@ -59,6 +60,27 @@ module Garnet::Android
   # The device's Android API level.
   def self.sdk_version : Int32
     Native.sdk_version
+  end
+
+  # The result of `.request_permission`.
+  enum Permission
+    # The manifest doesn't declare it (`garnet.project.json` permissions).
+    Undeclared = -1
+    # The system is asking the player; the result arrives later.
+    Requested = 0
+    # Already granted, or granted at install (below API 23).
+    Granted = 1
+    # A JNI call failed; logcat has details.
+    Failed = -2
+  end
+
+  # Asks for the runtime permission *name* (such as
+  # `"android.permission.RECORD_AUDIO"`) when the manifest declares it and
+  # it isn't granted yet; the system shows its prompt over the game. The host
+  # already requests `RECORD_AUDIO` at launch when the project's permissions
+  # include the microphone. Call it again to learn whether it was granted.
+  def self.request_permission(name : String) : Permission
+    Permission.from_value?(Native.request_permission(name)) || Permission::Failed
   end
 
   # Android `KeyEvent` meta-state bits (`AMETA_*`).

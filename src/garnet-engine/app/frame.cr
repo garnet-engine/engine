@@ -104,6 +104,12 @@ module Garnet::App
     protected def cache : Graphics::ResidentCache?
       nil
     end
+
+    # The renderer this presenter draws with on the calling thread, for
+    # profiling, or `nil` (none yet, or it lives on another thread).
+    def drawing_renderer : Graphics::DrawingRenderer?
+      cache.as?(Graphics::DrawingRenderer)
+    end
   end
 
   # Marks GPU resources an entity owns, so they are released as soon as the

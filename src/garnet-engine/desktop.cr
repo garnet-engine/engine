@@ -287,10 +287,10 @@ module Garnet::App
       {% end %}
       world.add_resource(presenter.as(Presenter))
       {% if flag?(:garnet_profile) %}
-        # A pipelined renderer lives on the render thread, so its passes
-        # aren't recorded; frames, systems and memory still are.
+        # A pipelined renderer lives on the render thread, which publishes
+        # its passes to the recorder through a `RenderProfile::PassFeed`.
         {% if R == Nil %}
-          RenderProfile.install(world, nil)
+          RenderProfile.install(world, presenter)
         {% else %}
           RenderProfile.install(world, renderer)
         {% end %}

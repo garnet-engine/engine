@@ -20,6 +20,7 @@
 #include <android/log.h>
 #include <android/native_activity.h>
 #include <errno.h>
+#include <jni.h>
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -423,6 +424,94 @@ void garnet_android_swap_interval(int32_t interval) {
 // The Android API level of the device.
 int32_t garnet_android_sdk_version(void) { return app->activity->sdkVersion; }
 
+// garnet_android_request_permission results.
+enum { PermissionGranted = 1, PermissionRequested = 0, PermissionUndeclared = -1, PermissionFailed = -2 };
+
+// Clears a pending Java exception. Returns whether there was one.
+static bool jni_failed(JNIEnv *env) {
+    if (!(*env)->ExceptionCheck(env)) return false;
+    (*env)->ExceptionClear(env);
+    return true;
+}
+
+// Whether the app's manifest declares *permission* (`<uses-permission>`):
+// PackageManager.getPackageInfo(name, GET_PERMISSIONS).requestedPermissions.
+static int32_t declares_permission(JNIEnv *env, jobject activity, jstring wanted) {
+    jclass context = (*env)->GetObjectClass(env, activity);
+    jmethodID get_manager = (*env)->GetMethodID(env, context, "getPackageManager", "()Landroid/content/pm/PackageManager;");
+    jmethodID get_name = (*env)->GetMethodID(env, context, "getPackageName", "()Ljava/lang/String;");
+    if (jni_failed(env) || !get_manager || !get_name) return PermissionFailed;
+    jobject manager = (*env)->CallObjectMethod(env, activity, get_manager);
+    jobject name = (*env)->CallObjectMethod(env, activity, get_name);
+    if (jni_failed(env) || !manager || !name) return PermissionFailed;
+    jclass manager_class = (*env)->GetObjectClass(env, manager);
+    jmethodID get_info = (*env)->GetMethodID(env, manager_class, "getPackageInfo",
+                                             "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;");
+    if (jni_failed(env) || !get_info) return PermissionFailed;
+    // PackageManager.GET_PERMISSIONS
+    jobject info = (*env)->CallObjectMethod(env, manager, get_info, name, (jint)4096);
+    if (jni_failed(env) || !info) return PermissionFailed;
+    jclass info_class = (*env)->GetObjectClass(env, info);
+    jfieldID field = (*env)->GetFieldID(env, info_class, "requestedPermissions", "[Ljava/lang/String;");
+    if (jni_failed(env) || !field) return PermissionFailed;
+    jobjectArray requested = (jobjectArray)(*env)->GetObjectField(env, info, field);
+    if (!requested) return PermissionUndeclared;
+    jclass string_class = (*env)->FindClass(env, "java/lang/String");
+    jmethodID equals = (*env)->GetMethodID(env, string_class, "equals", "(Ljava/lang/Object;)Z");
+    if (jni_failed(env) || !equals) return PermissionFailed;
+    jsize count = (*env)->GetArrayLength(env, requested);
+    for (jsize index = 0; index < count; index++) {
+        jobject entry = (*env)->GetObjectArrayElement(env, requested, index);
+        bool same = entry && (*env)->CallBooleanMethod(env, wanted, equals, entry);
+        if (entry) (*env)->DeleteLocalRef(env, entry);
+        if (jni_failed(env)) return PermissionFailed;
+        if (same) return PermissionGranted;
+    }
+    return PermissionUndeclared;
+}
+
+// Asks for the runtime (dangerous) permission *permission*, such as
+// "android.permission.RECORD_AUDIO", when the manifest declares it and it
+// isn't granted yet; the system then shows its prompt over the activity.
+// Returns 1 when granted (always below API 23, where install grants it), 0
+// when it was requested, -1 when the manifest doesn't declare it and -2
+// when a JNI call failed. Runs on the app thread.
+int32_t garnet_android_request_permission(const char *permission) {
+    JavaVM *vm = app->activity->vm;
+    JNIEnv *env = NULL;
+    bool attached = false;
+    if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) {
+        if ((*vm)->AttachCurrentThread(vm, &env, NULL) != JNI_OK) return PermissionFailed;
+        attached = true;
+    }
+    int32_t result = PermissionFailed;
+    (*env)->PushLocalFrame(env, 32);
+    jobject activity = app->activity->clazz;
+    jstring wanted = (*env)->NewStringUTF(env, permission);
+    if (wanted && !jni_failed(env)) {
+        result = declares_permission(env, activity, wanted);
+        if (result == PermissionGranted && app->activity->sdkVersion >= 23) {
+            jclass context = (*env)->GetObjectClass(env, activity);
+            jmethodID check = (*env)->GetMethodID(env, context, "checkSelfPermission", "(Ljava/lang/String;)I");
+            jmethodID request = (*env)->GetMethodID(env, context, "requestPermissions", "([Ljava/lang/String;I)V");
+            if (jni_failed(env) || !check || !request) {
+                result = PermissionFailed;
+            } else if ((*env)->CallIntMethod(env, activity, check, wanted) != 0 /* PERMISSION_GRANTED */) {
+                if (jni_failed(env)) {
+                    result = PermissionFailed;
+                } else {
+                    jobjectArray names = (*env)->NewObjectArray(env, 1, (*env)->FindClass(env, "java/lang/String"), wanted);
+                    (*env)->CallVoidMethod(env, activity, request, names, (jint)1);
+                    result = jni_failed(env) ? PermissionFailed : PermissionRequested;
+                }
+            }
+        }
+    }
+    (*env)->PopLocalFrame(env, NULL);
+    if (attached) (*vm)->DetachCurrentThread(vm);
+    return result;
+}
+
 void android_main(struct android_app *application) {
     app = application;
     app->onAppCmd = handle_command;
@@ -435,6 +524,12 @@ void android_main(struct android_app *application) {
     make_parents(probe);
     extract_assets(app->activity->assetManager);
     pump();
+    // The project's "permissions": {"microphone": …} makes `garnet build`
+    // declare RECORD_AUDIO; a declared dangerous permission must also be
+    // requested at runtime (API 23+) before capture can open the microphone.
+    int32_t microphone = garnet_android_request_permission("android.permission.RECORD_AUDIO");
+    if (microphone == PermissionRequested) LOG("requested RECORD_AUDIO");
+    if (microphone == PermissionFailed) LOG_ERROR("could not request RECORD_AUDIO");
     setenv("GARNET_PROJECT", files_dir, 1);
     setenv("HOME", internal ? internal : files_dir, 1);
     if (chdir(files_dir) != 0) LOG_ERROR("chdir %s failed", files_dir);
