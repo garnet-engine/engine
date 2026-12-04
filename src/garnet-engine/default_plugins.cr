@@ -6,8 +6,8 @@ module Garnet
   # progressive disclosure).
   #
   # Separates pure data/schema registration (`SceneData::SchemaPlugin`) from
-  # swappable behavior plugins (`SceneData::LoaderPlugin`, `SceneData::TriggersPlugin`,
-  # etc.). Call `.set(...)`, `.replace(...)`, `.disable(...)`, `.add_before(...)`,
+  # swappable behavior plugins (`SceneData::LoaderPlugin`,
+  # `Physics3D::Scene::TriggersPlugin`, etc.). Call `.set(...)`, `.replace(...)`, `.disable(...)`, `.add_before(...)`,
   # or `.add_after(...)` on the group to customize or opt out of individual
   # engine systems without abandoning `.scene.json` or any Garnet asset format.
   #
@@ -15,19 +15,22 @@ module Garnet
   # world = Garnet::World.new
   # world.add_plugins(
   #   Garnet::DefaultPlugins.new(project_dir: ".")
-  #     .disable(Garnet::SceneData::TriggersPlugin)
+  #     .disable(Garnet::Scene::FloatingPopupPlugin)
   # )
   # world.run
   # ```
   class DefaultPlugins < PluginGroup
     # Creates a portable/headless default plugin group (input, 3D scene pipeline,
-    # scene-data schemas, project/scene loader, and spatial trigger runtime).
+    # scene-data schemas and the project/scene loader).
     #
     # With `garnet-physics3d-scene` loaded, also installs
     # `Physics3D::Scene::Plugin`, the one collision system (colliders,
-    # triggers, and the obstacles character movement collides with). With
+    # sensors, and the obstacles character movement collides with), reading
+    # `Collider#mesh` hulls from the project's glTF models. With
     # `garnet-physics3d-scene/scene_data` loaded, `SceneData::SchemaPlugin`
-    # also registers `garnet.collider3d` and `garnet.rigid_body3d`.
+    # also registers `garnet.collider3d` and `garnet.rigid_body3d`, and
+    # `Physics3D::Scene::TriggersPlugin` runs `garnet.trigger_zone`s on
+    # physics sensors.
     #
     # When `garnet-engine/desktop` is loaded and *window* is `true`, also
     # includes `Garnet::App::Desktop` so `World#run` opens a native window
@@ -108,9 +111,11 @@ module Garnet
         scene: scene,
         scene_source: scene_source,
       ))
-      add(Garnet::SceneData::TriggersPlugin.new)
       {% if Garnet.has_constant?(:Physics3D) && Garnet::Physics3D.has_constant?(:Scene) %}
-        add(Garnet::Physics3D::Scene::Plugin.new)
+        add(Garnet::Physics3D::Scene::Plugin.new(mesh_points: default_mesh_points(resolved_dir)))
+        {% if Garnet::Physics3D::Scene.has_constant?(:TriggersPlugin) %}
+          add(Garnet::Physics3D::Scene::TriggersPlugin.new)
+        {% end %}
       {% end %}
       add(Garnet::Scene::Terrain3DPlugin.new(texture_resolver: resolved_tex))
       add(Garnet::Scene::WaterPlane3DPlugin.new)
@@ -228,8 +233,8 @@ module Garnet
           path = find_asset_file(id, roots) || return nil
           tex = Graphics::Texture.load(Content::FileSource.new(path), decoder)
           cache[id] = tex
-        rescue Exception
-          nil
+rescue Exception
+  nil
         end
       {% else %}
         nil
@@ -240,24 +245,49 @@ module Garnet
       {% if Garnet.has_constant?(:GLTF) %}
         roots = asset_search_roots(project_dir)
         decoder = {% if Garnet::Graphics.has_constant?(:STBDecoder) %}Graphics::STBDecoder.new{% else %}nil{% end %}
-        ->(id : String) : Array(Graphics::Draw3D)? do
-          path = find_asset_file(id, roots) || return nil
-          base_dir = File.dirname(path)
-          asset = Garnet::GLTF.load(
-            Content::FileSource.new(path),
-            resolve: ->(uri : String) : Content::Source {
-              candidate = File.expand_path(uri, base_dir)
-              Content::FileSource.new(candidate)
-            },
-            decoder: decoder,
-          )
-          asset.pose.draws
-        rescue Exception
-          nil
+        ->(id : String) : Array(Graphics::Draw3D)? { load_gltf(id, roots, decoder).try(&.pose.draws) }
+      {% else %}
+        nil
+      {% end %}
+    end
+
+    # Vertex positions of a glTF model in its own space, posed as it loads,
+    # for `Collider#mesh` hulls. Skips textures.
+    private def default_mesh_points(project_dir : String?) : Proc(String, Array(Math::Vec3)?)?
+      {% if Garnet.has_constant?(:GLTF) %}
+        roots = asset_search_roots(project_dir)
+        ->(id : String) : Array(Math::Vec3)? do
+          asset = load_gltf(id, roots, nil) || return nil
+          points = [] of Math::Vec3
+          asset.pose.draws(gpu_skinning: false).each do |draw|
+            draw.mesh.positions.each_slice(3) do |xyz|
+              points << draw.transform.transform_point(Math::Vec3.new(xyz[0], xyz[1], xyz[2]))
+            end
+          end
+          points
         end
       {% else %}
         nil
       {% end %}
+    end
+
+    # Loads a glTF model by asset id from *roots*, or `nil`. Only called when
+    # garnet-model-gltf is loaded.
+    private def load_gltf(id : String, roots : Array(String), decoder)
+      {% if Garnet.has_constant?(:GLTF) %}
+        path = find_asset_file(id, roots) || return nil
+        base_dir = File.dirname(path)
+        Garnet::GLTF.load(
+          Content::FileSource.new(path),
+          resolve: ->(uri : String) : Content::Source {
+            candidate = File.expand_path(uri, base_dir)
+            Content::FileSource.new(candidate)
+          },
+          decoder: decoder,
+        )
+      {% end %}
+    rescue Exception
+      nil
     end
 
     private def asset_search_roots(project_dir : String?) : Array(String)

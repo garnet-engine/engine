@@ -1,5 +1,6 @@
 require "spec"
 require "file_utils"
+require "garnet-physics3d-scene/scene_data"
 require "../src/garnet-engine/default_plugins"
 
 private class CustomTriggerPlugin
@@ -54,11 +55,12 @@ describe Garnet::DefaultPlugins do
       world = Garnet::World.new
       world.add_plugins(
         Garnet::DefaultPlugins.headless(project_dir: tmp)
-          .replace(Garnet::SceneData::TriggersPlugin, custom)
+          .replace(Garnet::Physics3D::Scene::TriggersPlugin, custom)
       )
 
       # Built-in TriggersPlugin was swapped out for CustomTriggerPlugin
-      world.plugin?(Garnet::SceneData::TriggersPlugin).should be_nil
+      world.plugin?(Garnet::Physics3D::Scene::TriggersPlugin).should be_nil
+      world.plugin?(Garnet::Physics3D::Scene::Plugin).should_not be_nil
       world.plugin?(CustomTriggerPlugin).should eq(custom)
 
       # SchemaPlugin and LoaderPlugin stayed intact: trigger_zone schema still loads!
