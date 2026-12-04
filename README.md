@@ -211,8 +211,11 @@ a profiling session (see the garnet-runtime README) and write a `.gprof`
 file on exit. The desktop, iOS and Android drivers install the recorder
 and `Garnet::RenderProfile` feeds it the renderer's passes from
 `FrameProfiler` and `GPUTimings`: CPU and GPU time, draws, instances and
-triangles. A pipelined renderer runs on its own thread, so its passes
-aren't recorded; frames, systems and memory still are.
+triangles. A pipelined renderer runs on its own render thread, which
+publishes each presented frame's passes to a `RenderProfile::PassFeed`; the
+recorder drains it at the end of every World frame, so pipelined passes land
+in the frame during which the render thread finished them. Recording
+passes doesn't allocate.
 
 On desktop, `GARNET_PROFILE` names the file (default
 `garnet-profile-<time>.gprof` in the working directory). iOS writes to the
@@ -270,7 +273,14 @@ context. Back finishes the activity unless the game handles it
 (`App::Android.new(handle_back: true)` delivers it as `Escape`). When the
 activity is destroyed the process exits, so every launch starts a fresh
 Crystal runtime. `Garnet::Android` exposes `files_dir`, `display_scale`,
-`vsync=`, `sdk_version` and `finish`.
+`vsync=`, `sdk_version`, `request_permission` and `finish`.
+
+When the project's `permissions` include the microphone, `garnet build`
+declares `RECORD_AUDIO` in the manifest, and the host requests it at launch
+(API 23 and later), so the system asks the player before audio capture
+opens. `Garnet::Android.request_permission(name)` asks for any other
+declared runtime permission and reports `Granted`, `Requested`,
+`Undeclared` or `Failed`.
 
 ### Legacy loop
 

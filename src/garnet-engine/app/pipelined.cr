@@ -53,6 +53,9 @@ module Garnet::App
     @closed = false
     @drawable = Pointer(Void).null
     @surface = Pointer(Void).null
+    {% if flag?(:garnet_profile) %}
+      @pass_feed : RenderProfile::PassFeed? = nil
+    {% end %}
 
     # Starts the render thread and waits until *factory* has created the
     # inner presenter there. Raises `Pipeline::Error` if it fails.
@@ -83,6 +86,20 @@ module Garnet::App
     def pipelined? : Bool
       @pipeline.threaded?
     end
+
+    # The renderer lives on the render thread, so there is none to profile
+    # on the calling thread; see `#pass_feed=`.
+    def drawing_renderer : Graphics::DrawingRenderer?
+      nil
+    end
+
+    {% if flag?(:garnet_profile) %}
+      # Sets the feed the render thread publishes each presented frame's
+      # render passes to (`RenderProfile.attach` does), in profiling builds.
+      def pass_feed=(feed : RenderProfile::PassFeed?) : Nil
+        @pass_feed = feed
+      end
+    {% end %}
 
     # Returns how many frames the render thread has finished.
     def frames_presented : UInt64
@@ -134,17 +151,29 @@ module Garnet::App
       @inner.try &.cache
     end
 
+    # Runs on the render thread after *inner* presented a frame.
+    private def publish_passes(inner : Presenter) : Nil
+      {% if flag?(:garnet_profile) %}
+        if feed = @pass_feed
+          inner.drawing_renderer.try { |renderer| feed.publish(renderer) }
+        end
+      {% end %}
+    end
+
     # Runs on the render thread.
     private def consume(message : Frame | Readback | RenderOffscreen | Targeted) : Nil
       inner = @inner || raise Error.new("Render pipeline has no presenter")
       case message
-      in Frame           then inner.submit(message)
+      in Frame
+        inner.submit(message)
+        publish_passes(inner)
       in Readback        then message.image = inner.readback
       in RenderOffscreen then message.image = inner.render_to_image(message.drawing, message.width, message.height)
       in Targeted
         begin
           inner.target(message.drawable, message.surface)
           inner.submit(message.frame)
+          publish_passes(inner)
         ensure
           inner.target(Pointer(Void).null, Pointer(Void).null)
           @release_target.try &.call(message.drawable, message.surface)
