@@ -13,6 +13,7 @@ require "./garnet-engine/app"
 require "./garnet-engine/scene_activation"
 require "./garnet-engine/navigation"
 require "./garnet-engine/prelude"
+require "./garnet-engine/render_profile"
 
 {% if flag?(:win32) %}
   # Load DbgHelp's debug info for backtraces now, on the main thread, while
