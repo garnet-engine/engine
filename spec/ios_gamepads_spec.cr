@@ -15,3 +15,18 @@ it "feeds independent iOS callback devices with standard buttons and upward move
   pads[1].held?(:a).should be_true
   pads.assign(2, 0).should be_false
 end
+
+it "supports extended iOS dual-stick, trigger, and DeviceKind metadata feed" do
+  devices = Garnet::Input::Devices.new
+  Garnet::IOS.controller_extended(devices, 3, true, 0_u16, 0_f32, 0_f32, name: "DualSense Wireless Controller")
+  devices.update
+  mask = 1_u16 << Garnet::Input::GamepadButton::Start.value
+  Garnet::IOS.controller_extended(devices, 3, true, mask, 0.5_f32, 1.0_f32, -1.0_f32, 0.0_f32, 0.5_f32, 1.0_f32,
+    name: "DualSense Wireless Controller")
+  devices.update
+  devices.gamepad_info?(3).try(&.kind).should eq(Garnet::Input::DeviceKind::PlayStation)
+  devices.last_device_kind.should eq(Garnet::Input::DeviceKind::PlayStation)
+  devices.gamepads[3].pressed?(:start).should be_true
+  devices.gamepads[3].triggers[0].should be_close(0.5_f32, 0.01_f32)
+  devices.gamepads[3].triggers[1].should be_close(1.0_f32, 0.01_f32)
+end
