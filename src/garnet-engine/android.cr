@@ -101,6 +101,7 @@ module Garnet::App
       @recorder : Profile::Recorder?
     {% end %}
     @presenter : AndroidPresenter?
+    @gamepads = Garnet::Android::GamepadTracker.new
 
     def initialize(@app : Android)
     end
@@ -120,8 +121,16 @@ module Garnet::App
       Garnet::Android.main(
         ->(event : Int32) { AndroidDriver.current.lifecycle(event) },
         ->(width : Int32, height : Int32) { AndroidDriver.current.frame(width, height) },
-        ->(id : UInt64, phase : Int32, x : Float32, y : Float32) { AndroidDriver.current.touch(id, phase, x, y) },
-        ->(code : Int32, pressed : Int32, meta : Int32) { AndroidDriver.current.key(code, pressed != 0, meta) })
+        ->(id : UInt64, phase : Int32, x : Float32, y : Float32, tool : Int32, pressure : Float32, tilt : Float32, orientation : Float32) {
+          AndroidDriver.current.touch(id, phase, x, y, tool, pressure, tilt, orientation)
+        },
+        ->(code : Int32, pressed : Int32, meta : Int32, source : Int32, device_id : Int32) {
+          AndroidDriver.current.key(code, pressed != 0, meta, source, device_id)
+        },
+        ->(device_id : Int32, lx : Float32, ly : Float32, rx : Float32, ry : Float32, lt : Float32, rt : Float32, hx : Float32, hy : Float32) {
+          AndroidDriver.current.gamepad_axes(device_id, lx, ly, rx, ry, lt, rt, hx, hy)
+        },
+        ->(gx : Float32, gy : Float32, gz : Float32) { AndroidDriver.current.motion(gx, gy, gz) })
       shutdown
     end
 
@@ -172,21 +181,42 @@ module Garnet::App
     end
 
     # :nodoc:
-    def touch(id : UInt64, phase : Int32, x : Float32, y : Float32) : Nil
+    def touch(id : UInt64, phase : Int32, x : Float32, y : Float32, tool : Int32 = 1,
+              pressure : Float32 = 1_f32, tilt : Float32 = 0_f32, orientation : Float32 = 0_f32) : Nil
       world = @world || return
       scale = Garnet::Android.display_scale
       lx, ly = world.resource(Viewport).to_logical(x / scale, y / scale)
-      world.resource(Input::Devices).touch(id, Input::TouchPhase.new(phase), lx, ly)
+      pointer = Garnet::Android.pointer_info(tool, pressure, tilt, orientation)
+      world.resource(Input::Devices).touch(id, Input::TouchPhase.new(phase), lx, ly, pointer)
     end
 
     # :nodoc:
-    def key(code : Int32, pressed : Bool, meta : Int32) : Bool
+    def key(code : Int32, pressed : Bool, meta : Int32, source : Int32 = 0, device_id : Int32 = 0) : Bool
       world = @world || return false
+      if button = Garnet::Android.gamepad_button(code, source)
+        sample = @gamepads.key(device_id, button, pressed)
+        world.resource(Input::Devices).gamepad(device_id, sample)
+        return true
+      end
       key = code == BACK ? (@app.handle_back? ? Input::Key::Escape : Input::Key::Unknown) : Garnet::Android.key(code)
       return false if key.unknown?
       transition = pressed ? Input::Transition::Press : Input::Transition::Release
       world.resource(Input::Devices).key(key, transition, Garnet::Android.modifiers(meta))
       true
+    end
+
+    # :nodoc:
+    def gamepad_axes(device_id : Int32, lx : Float32, ly : Float32, rx : Float32, ry : Float32,
+                     lt : Float32, rt : Float32, hx : Float32, hy : Float32) : Nil
+      world = @world || return
+      sample = @gamepads.axes(device_id, lx, ly, rx, ry, lt, rt, hx, hy)
+      world.resource(Input::Devices).gamepad(device_id, sample)
+    end
+
+    # :nodoc:
+    def motion(gx : Float32, gy : Float32, gz : Float32) : Nil
+      world = @world || return
+      world.resource(Input::Devices).motion(gx, gy, gz)
     end
 
     # `AKEYCODE_BACK`.

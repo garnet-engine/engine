@@ -19,6 +19,7 @@
 #include <android/input.h>
 #include <android/log.h>
 #include <android/native_activity.h>
+#include <android/sensor.h>
 #include <errno.h>
 #include <jni.h>
 #include <pthread.h>
@@ -47,16 +48,21 @@ enum { Resume = 0, Suspend, SurfaceAvailable, SurfaceLost, MemoryPressure, Audio
 // Garnet::Input::TouchPhase values.
 enum { TouchBegin = 0, TouchMove, TouchEnd, TouchCancel };
 
-// Callbacks for garnet_android_main. Every entry is required.
+// Callbacks for garnet_android_main.
 typedef struct {
     void (*lifecycle)(int32_t event);
     // Drawable size in pixels. The host swaps buffers after it returns.
     void (*frame)(int32_t width, int32_t height);
-    // Pointer id, TouchPhase and position in pixels from the top left.
-    void (*touch)(uint64_t id, int32_t phase, float x, float y);
-    // Android key code, pressed (1) or released (0), and AMETA_* state.
+    // Pointer id, TouchPhase, position in pixels, tool type (AMOTION_EVENT_TOOL_TYPE_*),
+    // pressure (0..1), tilt (radians) and orientation (radians).
+    void (*touch)(uint64_t id, int32_t phase, float x, float y, int32_t tool_type, float pressure, float tilt, float orientation);
+    // Android key code, pressed (1) or released (0), AMETA_* state, and AInputEvent source/device id.
     // Returns whether the game handled the key.
-    bool (*key)(int32_t code, int32_t pressed, int32_t meta);
+    bool (*key)(int32_t code, int32_t pressed, int32_t meta, int32_t source, int32_t device_id);
+    // Analog joystick axes for gamepad *device_id*: lx, ly, rx, ry, lt, rt, hat_x, hat_y.
+    void (*gamepad_axes)(int32_t device_id, float lx, float ly, float rx, float ry, float lt, float rt, float hat_x, float hat_y);
+    // Gravity vector in units of g (x right, y up, z out of screen in portrait).
+    void (*motion)(float gx, float gy, float gz);
 } GarnetAndroidCallbacks;
 
 extern int main(int argc, char **argv);
@@ -68,6 +74,9 @@ static EGLDisplay display = EGL_NO_DISPLAY;
 static EGLConfig config;
 static EGLContext context = EGL_NO_CONTEXT;
 static EGLSurface surface = EGL_NO_SURFACE;
+static ASensorManager *sensor_manager = NULL;
+static const ASensor *gravity_sensor = NULL;
+static ASensorEventQueue *sensor_queue = NULL;
 static bool resumed;
 static bool closed;
 static int32_t swap_interval = 1;
@@ -292,10 +301,12 @@ static void handle_command(struct android_app *application, int32_t command) {
     case APP_CMD_TERM_WINDOW: destroy_surface(); break;
     case APP_CMD_RESUME:
         resumed = true;
+        enable_sensors(true);
         if (callbacks) callbacks->lifecycle(Resume);
         break;
     case APP_CMD_PAUSE:
         resumed = false;
+        enable_sensors(false);
         if (callbacks) callbacks->lifecycle(Suspend);
         break;
     case APP_CMD_LOW_MEMORY:
@@ -317,9 +328,71 @@ static void pump(void) {
     }
 }
 
+static void setup_sensors(void) {
+    if (sensor_queue || !app || !app->looper) return;
+    sensor_manager = ASensorManager_getInstanceForPackage(NULL);
+    if (!sensor_manager) return;
+    gravity_sensor = ASensorManager_getDefaultSensor(sensor_manager, ASENSOR_TYPE_GRAVITY);
+    if (!gravity_sensor) gravity_sensor = ASensorManager_getDefaultSensor(sensor_manager, ASENSOR_TYPE_ACCELEROMETER);
+    if (!gravity_sensor) return;
+    sensor_queue = ASensorManager_createEventQueue(sensor_manager, app->looper, LOOPER_ID_USER, NULL, NULL);
+}
+
+static void enable_sensors(bool on) {
+    if (!sensor_queue || !gravity_sensor) return;
+    if (on) {
+        ASensorEventQueue_enableSensor(sensor_queue, gravity_sensor);
+        ASensorEventQueue_setEventRate(sensor_queue, gravity_sensor, 16667);
+    } else {
+        ASensorEventQueue_disableSensor(sensor_queue, gravity_sensor);
+    }
+}
+
+static void poll_sensors(void) {
+    if (!sensor_queue || !callbacks || !callbacks->motion) return;
+    ASensorEvent event;
+    const float inv_g = 1.0f / ASENSOR_STANDARD_GRAVITY;
+    while (ASensorEventQueue_getEvents(sensor_queue, &event, 1) > 0) {
+        // Android reports gravity pointing up (+9.8 on Y when upright); negate so
+        // gravity points down like CoreMotion (Input::Tilt convention).
+        callbacks->motion(-event.acceleration.x * inv_g, -event.acceleration.y * inv_g, -event.acceleration.z * inv_g);
+    }
+}
+
+static void destroy_sensors(void) {
+    if (sensor_queue && sensor_manager) {
+        enable_sensors(false);
+        ASensorManager_destroyEventQueue(sensor_manager, sensor_queue);
+        sensor_queue = NULL;
+    }
+}
+
 static void touch_pointer(const AInputEvent *event, size_t index, int32_t phase) {
+    int32_t tool = AMotionEvent_getToolType(event, index);
+    float pressure = AMotionEvent_getPressure(event, index);
+    float tilt = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_TILT, index);
+    float orientation = AMotionEvent_getOrientation(event, index);
     callbacks->touch((uint64_t)AMotionEvent_getPointerId(event, index), phase, AMotionEvent_getX(event, index),
-                     AMotionEvent_getY(event, index));
+                     AMotionEvent_getY(event, index), tool, pressure, tilt, orientation);
+}
+
+static int32_t handle_joystick_motion(const AInputEvent *event) {
+    if (!callbacks->gamepad_axes) return 0;
+    int32_t device_id = AInputEvent_getDeviceId(event);
+    float lx = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_X, 0);
+    float ly = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_Y, 0);
+    float rx = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_Z, 0);
+    float ry = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_RZ, 0);
+    float lt = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_LTRIGGER, 0);
+    float brake = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_BRAKE, 0);
+    if (brake > lt) lt = brake;
+    float rt = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_RTRIGGER, 0);
+    float gas = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_GAS, 0);
+    if (gas > rt) rt = gas;
+    float hat_x = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_HAT_X, 0);
+    float hat_y = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_HAT_Y, 0);
+    callbacks->gamepad_axes(device_id, lx, ly, rx, ry, lt, rt, hat_x, hat_y);
+    return 1;
 }
 
 static int32_t handle_motion(const AInputEvent *event) {
@@ -346,16 +419,18 @@ static int32_t handle_motion(const AInputEvent *event) {
 static int32_t handle_input(struct android_app *application, AInputEvent *event) {
     (void)application;
     if (!callbacks) return 0;
+    int32_t source = AInputEvent_getSource(event);
     switch (AInputEvent_getType(event)) {
     case AINPUT_EVENT_TYPE_MOTION:
-        if (AInputEvent_getSource(event) & AINPUT_SOURCE_CLASS_POINTER) return handle_motion(event);
+        if (source & AINPUT_SOURCE_CLASS_JOYSTICK) return handle_joystick_motion(event);
+        if (source & AINPUT_SOURCE_CLASS_POINTER) return handle_motion(event);
         return 0;
     case AINPUT_EVENT_TYPE_KEY: {
         int32_t action = AKeyEvent_getAction(event);
         if (action != AKEY_EVENT_ACTION_DOWN && action != AKEY_EVENT_ACTION_UP) return 0;
         // Back keeps its system meaning (finish the activity) unless the game handles it.
         return callbacks->key(AKeyEvent_getKeyCode(event), action == AKEY_EVENT_ACTION_DOWN,
-                              AKeyEvent_getMetaState(event)) ? 1 : 0;
+                              AKeyEvent_getMetaState(event), source, AInputEvent_getDeviceId(event)) ? 1 : 0;
     }
     default: return 0;
     }
@@ -368,7 +443,11 @@ static int32_t handle_input(struct android_app *application, AInputEvent *event)
 int32_t garnet_android_main(const GarnetAndroidCallbacks *table) {
     pump();
     callbacks = table;
-    if (resumed) callbacks->lifecycle(Resume);
+    setup_sensors();
+    if (resumed) {
+        enable_sensors(true);
+        callbacks->lifecycle(Resume);
+    }
     if (app->window) create_surface();
     while (!app->destroyRequested && !closed) {
         bool active = resumed && surface != EGL_NO_SURFACE;
@@ -377,12 +456,14 @@ int32_t garnet_android_main(const GarnetAndroidCallbacks *table) {
         int ident = ALooper_pollOnce(active ? 0 : -1, NULL, &events, (void **)&source);
         while (ident >= 0 || ident == ALOOPER_POLL_CALLBACK) {
             if (source) source->process(app, source);
+            if (ident == LOOPER_ID_USER) poll_sensors();
             if (app->destroyRequested) break;
             source = NULL;
             ident = ALooper_pollOnce(0, NULL, &events, (void **)&source);
         }
         if (app->destroyRequested || closed) break;
         if (resumed && surface != EGL_NO_SURFACE) {
+            poll_sensors();
             EGLint width = 0, height = 0;
             eglQuerySurface(display, surface, EGL_WIDTH, &width);
             eglQuerySurface(display, surface, EGL_HEIGHT, &height);
@@ -394,6 +475,7 @@ int32_t garnet_android_main(const GarnetAndroidCallbacks *table) {
             }
         }
     }
+    destroy_sensors();
     callbacks->lifecycle(Close);
     destroy_context();
     return 0;

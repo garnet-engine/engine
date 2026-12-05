@@ -41,4 +41,30 @@ describe Garnet::Android do
     # The host asks for the microphone at launch when the manifest declares it.
     host.should contain(%(garnet_android_request_permission("android.permission.RECORD_AUDIO")))
   end
+
+  it "maps Android gamepad buttons, analog sticks/triggers/hats, and stylus pointers" do
+    Garnet::Android.gamepad_button(96).should eq Garnet::Input::GamepadButton::A
+    Garnet::Android.gamepad_button(108).should eq Garnet::Input::GamepadButton::Start
+    Garnet::Android.gamepad_button(19, Garnet::Android::SOURCE_GAMEPAD).should eq Garnet::Input::GamepadButton::DpadUp
+    Garnet::Android.gamepad_button(19, 0).should be_nil
+
+    tracker = Garnet::Android::GamepadTracker.new
+    sample = tracker.key(7, Garnet::Input::GamepadButton::A, true)
+    sample.buttons.should eq(1_u16 << Garnet::Input::GamepadButton::A.value)
+    sample = tracker.axes(7, 0.5_f32, -0.5_f32, 0.25_f32, 0.75_f32, 0.5_f32, 1.0_f32, 1.0_f32, 0_f32)
+    sample.axes[0].should be_close(0.5_f32, 1e-5_f32)
+    sample.axes[4].should be_close(0.0_f32, 1e-5_f32)
+    sample.axes[5].should be_close(1.0_f32, 1e-5_f32)
+    (sample.buttons & (1_u16 << Garnet::Input::GamepadButton::DpadRight.value)).should_not eq(0_u16)
+
+    stylus = Garnet::Android.pointer_info(Garnet::Android::TOOL_TYPE_STYLUS, 0.75_f32, 0.4_f32, 0.0_f32)
+    stylus.type.should eq Garnet::Input::PointerType::Pen
+    stylus.pressure.should be_close(0.75_f32, 1e-5_f32)
+
+    eraser = Garnet::Android.pointer_info(Garnet::Android::TOOL_TYPE_ERASER, 0.5_f32)
+    eraser.type.should eq Garnet::Input::PointerType::Eraser
+
+    finger = Garnet::Android.pointer_info(1, 0.9_f32)
+    finger.type.should eq Garnet::Input::PointerType::Touch
+  end
 end
