@@ -149,10 +149,18 @@ describe "Phase 3 World3D data components and swappable plugins" do
       world = Garnet::World.new
       world.add_plugins(Garnet::DefaultPlugins.headless(project_dir: tmp))
 
-      # Frame 1: startup loads scene and syncs renderables
+      # Frame 1: startup loads scene and syncs renderables; with execution
+      # contexts, background terrain and foliage jobs attach on a later frame.
       world.frame(0.016_f32)
       manager = world.resource(Garnet::SceneData::SceneManager)
       inst = manager.instance.not_nil!
+      deadline = Time.instant + 5.seconds
+      until inst["terrain"].has_component?(Garnet::Scene::Components::Drawables3D) &&
+            inst["grass"].has_component?(Garnet::Scene::Components::Drawables3D)
+        raise "Timed out waiting for async terrain/foliage build" if Time.instant > deadline
+        sleep 1.millisecond
+        world.frame(0.0_f32)
+      end
 
       # Terrain, Water, Foliage, Particles, LightShafts, Flipbook+ContactShadow all produced Drawables3D
       inst["terrain"].has_component?(Garnet::Scene::Components::Drawables3D).should be_true
