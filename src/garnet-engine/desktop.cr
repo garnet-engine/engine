@@ -1,4 +1,16 @@
 require "../garnet-engine"
+require "garnet-platform"
+{% if flag?(:garnet_host_appkit) && flag?(:darwin) %}
+  require "garnet-platform-appkit"
+{% elsif flag?(:garnet_host_win32) && flag?(:win32) %}
+  require "garnet-platform-win32"
+{% elsif flag?(:garnet_host_wayland) && flag?(:linux) %}
+  require "garnet-platform-wayland"
+{% elsif flag?(:garnet_host_sdl3) %}
+  require "garnet-platform-sdl3"
+{% elsif flag?(:garnet_host_platform) %}
+  require "garnet-platform-glfw/platform"
+{% end %}
 require "garnet-platform-glfw/input"
 require "garnet-platform-glfw/display"
 require "./app/window"
@@ -78,6 +90,35 @@ module Garnet::App
 
     # Backend used when none is given.
     DEFAULT_BACKEND = {% if (flag?(:garnet_metal) || flag?(:garnet_backend_metal)) %}Backend::Metal{% elsif (flag?(:garnet_d3d12) || flag?(:garnet_backend_d3d12)) %}Backend::D3D12{% elsif (flag?(:garnet_vulkan) || flag?(:garnet_backend_vulkan)) %}Backend::Vulkan{% else %}Backend::OpenGL{% end %}
+
+    # Reports whether a unified `Garnet::Platform::Window` host was selected at
+    # compile time (`-Dgarnet_host_appkit`, `-Dgarnet_host_win32`,
+    # `-Dgarnet_host_wayland`, `-Dgarnet_host_sdl3`, or `-Dgarnet_host_platform`).
+    def self.platform_host_enabled? : Bool
+      {{ (flag?(:garnet_host_appkit) && flag?(:darwin)) ||
+           (flag?(:garnet_host_win32) && flag?(:win32)) ||
+           (flag?(:garnet_host_wayland) && flag?(:linux)) ||
+           flag?(:garnet_host_sdl3) ||
+           flag?(:garnet_host_platform) }}
+    end
+
+    # Opens a desktop window through whichever `garnet-platform-*` host shard
+    # was compiled in (`appkit`, `win32`, `wayland`, `sdl3`, or `glfw`).
+    def self.open_platform_window(options : Platform::WindowOptions, &)
+      {% if flag?(:garnet_host_appkit) && flag?(:darwin) %}
+        Platform::AppKitHost.open(options) { |window| yield window }
+      {% elsif flag?(:garnet_host_win32) && flag?(:win32) %}
+        Platform::Win32Host.open(options) { |window| yield window }
+      {% elsif flag?(:garnet_host_wayland) && flag?(:linux) %}
+        Platform::WaylandHost.open(options) { |window| yield window }
+      {% elsif flag?(:garnet_host_sdl3) %}
+        Platform::SDL3Host.open(options) { |window| yield window }
+      {% elsif flag?(:garnet_host_platform) %}
+        Platform::GLFWPlatformHost.open(options) { |window| yield window }
+      {% else %}
+        raise Error.new("No garnet-platform-* host compiled in; build with -Dgarnet_host_appkit / -Dgarnet_host_win32 / -Dgarnet_host_wayland / -Dgarnet_host_sdl3 / -Dgarnet_host_platform")
+      {% end %}
+    end
 
     # Reports whether *backend* was compiled in.
     def self.available?(backend : Backend) : Bool
@@ -230,11 +271,27 @@ module Garnet::App
       case app.backend
       in .open_gl?
         {% unless flag?(:garnet_no_gl) %}
-          Platform::GLFWHost.open(width, height, app.title, visible: visible) do |host|
-            vsync = ->(on : Bool) { ::GLFW.swap_interval(on ? 1 : 0); nil }
-            renderer = OpenGL::Renderer.new
-            drive(world, GLFWWindow.new(host.window, world, vsync), GLPresenter.new(host, renderer), host, renderer)
-          end
+          {% if (flag?(:garnet_host_appkit) && flag?(:darwin)) || (flag?(:garnet_host_win32) && flag?(:win32)) || (flag?(:garnet_host_wayland) && flag?(:linux)) || flag?(:garnet_host_sdl3) || flag?(:garnet_host_platform) %}
+            options = Platform::WindowOptions.new(
+              width: width,
+              height: height,
+              title: app.title,
+              visible: visible,
+              graphics: Platform::GraphicsAPI::OpenGL,
+              vsync: app.window.vsync?
+            )
+            Desktop.open_platform_window(options) do |platform_window|
+              platform_window.make_gl_context_current
+              renderer = OpenGL::Renderer.new
+              drive(world, PlatformWindow.new(platform_window, world), PlatformGLPresenter.new(platform_window, renderer), platform_window, renderer)
+            end
+          {% else %}
+            Platform::GLFWHost.open(width, height, app.title, visible: visible) do |host|
+              vsync = ->(on : Bool) { ::GLFW.swap_interval(on ? 1 : 0); nil }
+              renderer = OpenGL::Renderer.new
+              drive(world, GLFWWindow.new(host.window, world, vsync), GLPresenter.new(host, renderer), host, renderer)
+            end
+          {% end %}
         {% end %}
       in .vulkan?
         {% if (flag?(:garnet_vulkan) || flag?(:garnet_backend_vulkan)) %}
@@ -773,4 +830,5 @@ module Garnet::App
   {% end %}
 end
 
+require "./app/platform_window"
 require "./default_plugins"

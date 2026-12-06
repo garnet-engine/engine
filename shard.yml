@@ -45,6 +45,9 @@ dependencies:
   garnet-renderer-gl:
     github: garnet-engine/renderer-gl
     branch: main
+  garnet-platform:
+    github: garnet-engine/platform
+    branch: main
   garnet-platform-glfw:
     github: garnet-engine/platform-glfw
     branch: main
