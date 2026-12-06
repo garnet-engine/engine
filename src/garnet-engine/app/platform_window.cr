@@ -1,0 +1,134 @@
+require "garnet-platform"
+
+module Garnet::App
+  # `Host` adapter backed by any `Garnet::Platform::Window` (`AppKitHost`,
+  # `Win32Host`, `WaylandHost`, `SDL3Host`, `GLFWPlatformHost`, or `MockWindow`).
+  #
+  # Translates backend-neutral `Platform::WindowEvent`s directly into
+  # `Input::Devices` (mapping window coordinates through `App::Viewport`),
+  # keeps `Viewport` and `Scene::Screen` synchronized with logical/framebuffer
+  # dimensions, and applies `Input::Devices#cursor` changes back to the window.
+  class PlatformWindow
+    include Host
+    include Closable
+    include WindowMetrics
+
+    getter window : Platform::Window
+    @devices : Input::Devices
+    @viewport : Viewport
+    @cursor_applied : Input::Cursor? = nil
+    @closed = false
+
+    def initialize(@window : Platform::Window, world : World)
+      @devices = world.resource(Input::Devices)
+      @viewport = world.resource(Viewport)
+    end
+
+    def poll : Nil
+      return if @closed || @window.closed?
+      @window.poll_events { |event| handle(event) }
+    end
+
+    def close_requested? : Bool
+      @closed || @window.close_requested? || @window.closed?
+    end
+
+    def focused? : Bool
+      @window.focused?
+    end
+
+    def drawable? : Bool
+      return false if @closed || @window.closed? || @window.iconified?
+      width, height = @window.framebuffer_size
+      width > 0 && height > 0
+    end
+
+    def wait(timeout : Time::Span) : Nil
+      return if @closed || @window.closed?
+      @window.wait_events(timeout)
+    end
+
+    def before_frame(world : World) : Nil
+      update_metrics(world, @window.logical_size, @window.framebuffer_size)
+    end
+
+    def after_frame(world : World) : Nil
+      return if @closed || @window.closed?
+      cursor = @devices.cursor
+      if cursor != @cursor_applied
+        @window.cursor = cursor
+        @cursor_applied = cursor
+      end
+    end
+
+    def close : Nil
+      return if @closed
+      @closed = true
+    end
+
+    private def handle(event : Platform::WindowEvent) : Nil
+      case event.kind
+      in .key?
+        @devices.key(event.key, event.transition, event.modifiers) unless event.key.unknown?
+      in .text?
+        @devices.text(event.text) unless event.text.empty?
+      in .mouse_move?
+        x, y = @viewport.to_logical(event.x.to_f64, event.y.to_f64)
+        @devices.mouse_move(x, y, event.pointer)
+      in .mouse_button?
+        x, y = @viewport.to_logical(event.x.to_f64, event.y.to_f64)
+        @devices.mouse_move(x, y, event.pointer)
+        transition = event.pressed ? Input::Transition::Press : Input::Transition::Release
+        @devices.mouse_button(event.button, transition, event.modifiers, event.pointer)
+      in .mouse_scroll?
+        @devices.scroll(event.dx, event.dy)
+      in .cursor_enter?
+        @devices.mouse_leave unless event.entered
+      in .focus?
+        @devices.focus(event.focused)
+      in .text_editing?, .resize?, .close_requested?, .drop_files?
+        # Handled by UIInput or the window state directly.
+      end
+    end
+  end
+
+  {% unless flag?(:garnet_no_gl) %}
+    # Submits frames to OpenGL and swaps buffers on any `Garnet::Platform::Window`
+    # (Win32 WGL, Wayland EGL, SDL3 GL, or GLFW GL).
+    class PlatformGLPresenter < Presenter
+      getter renderer : OpenGL::Renderer
+      @last : Graphics::Texture?
+
+      def initialize(@window : Platform::Window, @renderer : OpenGL::Renderer)
+      end
+
+      def submit(frame : Frame) : Nil
+        @renderer.with_frame_targets do
+          texture = @renderer.render(frame.drawing, Graphics::RenderTarget.new(frame.width, frame.height))
+          @renderer.present(texture, frame.present_width, frame.present_height)
+          @window.swap_gl_buffers
+          @last = texture
+        end
+        @renderer.collect
+      end
+
+      def readback : Graphics::Image?
+        @last.try { |texture| @renderer.readback(texture) }
+      end
+
+      def render_to_image(drawing : Graphics::Drawing, width : Int32, height : Int32) : Graphics::Image?
+        texture = @renderer.render(drawing, Graphics::RenderTarget.new(width, height))
+        @renderer.readback(texture)
+      end
+
+      def close : Nil
+        @last = nil
+        @renderer.close
+      end
+
+      protected def cache : Graphics::ResidentCache?
+        @renderer
+      end
+    end
+  {% end %}
+end
