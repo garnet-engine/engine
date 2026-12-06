@@ -38,10 +38,10 @@ jobs:
         run: shards install
 
       - name: Run specs
-        run: CRYSTAL_PATH="$(crystal env CRYSTAL_PATH):src" crystal spec
+        run: CRYSTAL_PATH="$(crystal env CRYSTAL_PATH):src" crystal spec -Dpreview_mt -Dexecution_context
 
       - name: Run profiling recorder specs
-        run: CRYSTAL_PATH="$(crystal env CRYSTAL_PATH):src" crystal spec -Dgarnet_profile spec/render_profile_spec.cr
+        run: CRYSTAL_PATH="$(crystal env CRYSTAL_PATH):src" crystal spec -Dpreview_mt -Dexecution_context -Dgarnet_profile spec/render_profile_spec.cr
 
   windows:
     runs-on: windows-latest
@@ -104,7 +104,7 @@ jobs:
           set -x
           mkdir -p bin
           cp "$RUNNER_TEMP"/mesa/x64/*.dll bin/
-          CRYSTAL_PATH="src;$(crystal env CRYSTAL_PATH)" crystal build spec/*_spec.cr -o bin/spec.exe
+          CRYSTAL_PATH="src;$(crystal env CRYSTAL_PATH)" crystal build -Dpreview_mt -Dexecution_context spec/*_spec.cr -o bin/spec.exe
           test -f bin/glfw3.dll
           ./bin/spec.exe
 
@@ -112,5 +112,5 @@ jobs:
         env:
           GARNET_D3D12_WARP: "1"
         run: |
-          CRYSTAL_PATH="src;$(crystal env CRYSTAL_PATH)" crystal build -Dgarnet_d3d12 spec/desktop_spec.cr -o bin/desktop-d3d12-spec.exe
+          CRYSTAL_PATH="src;$(crystal env CRYSTAL_PATH)" crystal build -Dpreview_mt -Dexecution_context -Dgarnet_d3d12 spec/desktop_spec.cr -o bin/desktop-d3d12-spec.exe
           ./bin/desktop-d3d12-spec.exe
