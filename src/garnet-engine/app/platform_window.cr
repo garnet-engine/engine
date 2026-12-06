@@ -8,18 +8,18 @@ module Garnet::App
   # `Input::Devices` (mapping window coordinates through `App::Viewport`),
   # keeps `Viewport` and `Scene::Screen` synchronized with logical/framebuffer
   # dimensions, and applies `Input::Devices#cursor` changes back to the window.
-  class PlatformWindow
+  class PlatformWindow(W)
     include Host
     include Closable
     include WindowMetrics
 
-    getter window : Platform::Window
+    getter window : W
     @devices : Input::Devices
     @viewport : Viewport
     @cursor_applied : Input::Cursor? = nil
     @closed = false
 
-    def initialize(@window : Platform::Window, world : World)
+    def initialize(@window : W, world : World)
       @devices = world.resource(Input::Devices)
       @viewport = world.resource(Viewport)
     end
@@ -95,11 +95,11 @@ module Garnet::App
   {% unless flag?(:garnet_no_gl) %}
     # Submits frames to OpenGL and swaps buffers on any `Garnet::Platform::Window`
     # (Win32 WGL, Wayland EGL, SDL3 GL, or GLFW GL).
-    class PlatformGLPresenter < Presenter
+    class PlatformGLPresenter(W) < Presenter
       getter renderer : OpenGL::Renderer
       @last : Graphics::Texture?
 
-      def initialize(@window : Platform::Window, @renderer : OpenGL::Renderer)
+      def initialize(@window : W, @renderer : OpenGL::Renderer)
       end
 
       def submit(frame : Frame) : Nil
