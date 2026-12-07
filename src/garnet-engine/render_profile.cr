@@ -19,7 +19,8 @@
         # Passes kept between drains.
         CAPACITY = 4096
 
-        private record Entry, name : String, cpu_ns : Int64, gpu_ns : Int64, draws : Int32, instances : Int32, triangles : Int64
+        private record Entry, name : String, cpu_ns : Int64, gpu_ns : Int64, draws : Int32, instances : Int32,
+          triangles : Int64, allocated_bytes : Int64 = 0_i64, gpu_start_ns : Int64? = nil
 
         @lock = Thread::Mutex.new
         @pending = [] of Entry
@@ -27,6 +28,7 @@
         @seen = 0_u64
         @backend : String? = nil
         @backend_noted = false
+        @vram_bytes = 0_i64
 
         # How many passes were dropped because nothing drained them.
         getter dropped = 0
@@ -47,6 +49,7 @@
           return if frame == 0 || frame == @seen
           @seen = frame
           @lock.synchronize do
+            @vram_bytes = profiler.vram_bytes
             profiler.each_latest_pass do |pass|
               if @pending.size >= CAPACITY
                 @dropped += 1
@@ -54,7 +57,7 @@
               end
               gpu = pass.gpu_milliseconds
               @pending << Entry.new(pass.name, (pass.cpu_milliseconds * 1e6).to_i64, gpu ? (gpu * 1e6).to_i64 : Profile::NO_GPU,
-                pass.draws, pass.instances, pass.triangles)
+                pass.draws, pass.instances, pass.triangles, pass.allocated_bytes, pass.gpu_start_ns)
             end
           end
         end
@@ -63,17 +66,21 @@
         # current frame. Call it on the World thread.
         def drain(recorder : Profile::Recorder) : Nil
           backend = nil
+          vram = 0_i64
           @lock.synchronize do
             @pending, @draining = @draining, @pending
             backend = @backend
+            vram = @vram_bytes
           end
           if backend && !@backend_noted
             @backend_noted = true
             recorder.meta["backend"] = JSON::Any.new(backend)
           end
+          recorder.count("vram_bytes", vram.to_f64) if vram > 0
           @draining.each do |entry|
             gpu = entry.gpu_ns == Profile::NO_GPU ? nil : entry.gpu_ns.nanoseconds
-            recorder.pass(entry.name, entry.cpu_ns.nanoseconds, gpu, entry.draws, entry.instances, entry.triangles)
+            recorder.pass(entry.name, entry.cpu_ns.nanoseconds, gpu, entry.draws, entry.instances, entry.triangles,
+              allocated_bytes: entry.allocated_bytes, gpu_start_ns: entry.gpu_start_ns)
           end
           @draining.clear
         end
@@ -93,9 +100,12 @@
           frame = profiler.latest_frame
           if frame != 0 && frame != seen
             seen = frame
+            vram = profiler.vram_bytes
+            active.count("vram_bytes", vram.to_f64) if vram > 0
             profiler.each_latest_pass do |pass|
               active.pass(pass.name, pass.cpu_milliseconds.milliseconds, pass.gpu_milliseconds.try(&.milliseconds),
-                pass.draws, pass.instances, pass.triangles)
+                pass.draws, pass.instances, pass.triangles, allocated_bytes: pass.allocated_bytes,
+                gpu_start_ns: pass.gpu_start_ns)
             end
           end
         end
