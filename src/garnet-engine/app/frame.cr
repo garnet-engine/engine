@@ -76,6 +76,11 @@ module Garnet::App
     # Releases the renderer. Called by the host plugin before the window closes.
     abstract def close : Nil
 
+    # Thread-safe signal to cancel in-flight frame preparation (such as texture
+    # decoding) before `#close` joins the render thread.
+    def request_abort : Nil
+    end
+
     # Frees the GPU copy of *texture* or *mesh* once frames in flight are
     # done with it (`Graphics::ResidentCache#release`). Thread-safe; the
     # `OwnedGPU` component calls it when its entity is removed.

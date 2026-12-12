@@ -51,6 +51,7 @@ module Garnet::App
     @pipeline : Pipeline(Frame | Readback | RenderOffscreen | Targeted)
     @inner : Presenter? = nil
     @closed = false
+    @aborted = Atomic(Bool).new(false)
     @drawable = Pointer(Void).null
     @surface = Pointer(Void).null
     {% if flag?(:garnet_profile) %}
@@ -141,9 +142,15 @@ module Garnet::App
       request.image
     end
 
+    def request_abort : Nil
+      @aborted.set(true, :release)
+      @inner.try &.request_abort
+    end
+
     def close : Nil
       return if @closed
       @closed = true
+      request_abort
       @pipeline.close
     end
 
@@ -165,15 +172,18 @@ module Garnet::App
       inner = @inner || raise Error.new("Render pipeline has no presenter")
       case message
       in Frame
+        return if @aborted.get(:acquire)
         inner.submit(message)
         publish_passes(inner)
       in Readback        then message.image = inner.readback
       in RenderOffscreen then message.image = inner.render_to_image(message.drawing, message.width, message.height)
       in Targeted
         begin
-          inner.target(message.drawable, message.surface)
-          inner.submit(message.frame)
-          publish_passes(inner)
+          unless @aborted.get(:acquire)
+            inner.target(message.drawable, message.surface)
+            inner.submit(message.frame)
+            publish_passes(inner)
+          end
         ensure
           inner.target(Pointer(Void).null, Pointer(Void).null)
           @release_target.try &.call(message.drawable, message.surface)

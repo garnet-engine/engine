@@ -365,6 +365,10 @@ module Garnet::App
       begin
         HostDriver.new(window).run(world)
       ensure
+        presenter.request_abort
+        {% if (flag?(:garnet_metal) || flag?(:garnet_backend_metal)) %}
+          host.visible = false if host.is_a?(AppKit::MetalWindow) && !host.closed?
+        {% end %}
         begin
           world.close
         ensure
@@ -623,6 +627,7 @@ module Garnet::App
       def submit(frame : Frame) : Nil
         @renderer.with_frame_targets do
           texture = @renderer.render(frame.drawing, Graphics::RenderTarget.new(frame.width, frame.height))
+          return if @renderer.aborted?
           handle = texture.to_gpu(@renderer).handle.handle
           if @render_thread
             window = @window
@@ -636,6 +641,12 @@ module Garnet::App
           @last = texture
         end
         @renderer.collect
+      rescue Metal::AbortedError
+        nil
+      end
+
+      def request_abort : Nil
+        @renderer.request_abort
       end
 
       protected def cache : Graphics::ResidentCache?
