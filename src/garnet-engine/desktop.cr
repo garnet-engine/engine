@@ -311,11 +311,21 @@ module Garnet::App
         {% if (flag?(:garnet_metal) || flag?(:garnet_backend_metal)) %}
           AppKit::MetalWindow.open(width, height, app.title) do |window|
             window.visible = false unless visible
+            parallel_decode = ->(count : Int32, body : Proc(Int32, Nil)) do
+              Garnet::Jobs.shared.parallel_for(count, chunk_size: 1) do |range, _|
+                range.each { |idx| body.call(idx) }
+              end
+            end
             if app.pipelined?
-              presenter = PipelinedPresenter.new(-> { MetalPresenter.new(window, Metal::Renderer.new, render_thread: true).as(Presenter) })
+              presenter = PipelinedPresenter.new(-> {
+                r = Metal::Renderer.new
+                r.parallel_for = parallel_decode
+                MetalPresenter.new(window, r, render_thread: true).as(Presenter)
+              })
               drive(world, AppKitWindow.new(window, world), presenter, window, nil)
             else
               renderer = Metal::Renderer.new
+              renderer.parallel_for = parallel_decode
               drive(world, AppKitWindow.new(window, world), MetalPresenter.new(window, renderer), window, renderer)
             end
           end
