@@ -26,6 +26,20 @@ describe Garnet::App::Desktop do
     world.close
   end
 
+  it "chooses capture visibility before opening the native window" do
+    desktop = Garnet::App::Desktop.new(capture_from_env: false)
+    world = built(desktop: desktop)
+    desktop.visible?(world).should be_true
+    world.add_plugin(Garnet::App::Capture.new(frames: 3))
+    desktop.visible?(world).should be_false
+    world.close
+
+    desktop = Garnet::App::Desktop.new(capture_from_env: false, visible: true)
+    world = built(Garnet::App::Capture.new(frames: 3), desktop)
+    desktop.visible?(world).should be_true
+    world.close
+  end
+
   it "doesn't pause a visible real-time capture in either plugin order" do
     capture = Garnet::App::Capture.new(frames: 3, fixed: false, hidden: false)
     world = built(capture)

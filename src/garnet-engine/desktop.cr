@@ -309,13 +309,24 @@ module Garnet::App
         {% end %}
       in .metal?
         {% if (flag?(:garnet_metal) || flag?(:garnet_backend_metal)) %}
-          AppKit::MetalWindow.open(width, height, app.title) do |window|
-            window.visible = false unless visible
+          # Ordering a window out after opening it has already made the
+          # app active. Hidden captures must never take the player's focus.
+          AppKit::MetalWindow.open(width, height, app.title, visible: visible) do |window|
+            parallel_decode = ->(count : Int32, body : Proc(Int32, Nil)) do
+              Garnet::Jobs.shared.parallel_for(count, chunk_size: 1) do |range, _|
+                range.each { |idx| body.call(idx) }
+              end
+            end
             if app.pipelined?
-              presenter = PipelinedPresenter.new(-> { MetalPresenter.new(window, Metal::Renderer.new, render_thread: true).as(Presenter) })
+              presenter = PipelinedPresenter.new(-> {
+                r = Metal::Renderer.new
+                r.parallel_for = parallel_decode
+                MetalPresenter.new(window, r, render_thread: true).as(Presenter)
+              })
               drive(world, AppKitWindow.new(window, world), presenter, window, nil)
             else
               renderer = Metal::Renderer.new
+              renderer.parallel_for = parallel_decode
               drive(world, AppKitWindow.new(window, world), MetalPresenter.new(window, renderer), window, renderer)
             end
           end
@@ -355,6 +366,10 @@ module Garnet::App
       begin
         HostDriver.new(window).run(world)
       ensure
+        presenter.request_abort
+        {% if (flag?(:garnet_metal) || flag?(:garnet_backend_metal)) %}
+          host.visible = false if host.is_a?(AppKit::MetalWindow) && !host.closed?
+        {% end %}
         begin
           world.close
         ensure
@@ -613,6 +628,7 @@ module Garnet::App
       def submit(frame : Frame) : Nil
         @renderer.with_frame_targets do
           texture = @renderer.render(frame.drawing, Graphics::RenderTarget.new(frame.width, frame.height))
+          return if @renderer.aborted?
           handle = texture.to_gpu(@renderer).handle.handle
           if @render_thread
             window = @window
@@ -626,6 +642,12 @@ module Garnet::App
           @last = texture
         end
         @renderer.collect
+      rescue Metal::AbortedError
+        nil
+      end
+
+      def request_abort : Nil
+        @renderer.request_abort
       end
 
       protected def cache : Graphics::ResidentCache?

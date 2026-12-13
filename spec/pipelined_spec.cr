@@ -32,6 +32,19 @@ module PipelinedSpec
     end
   end
 
+  class AbortRecorder < Recorder
+    class_getter events = [] of String
+
+    def request_abort : Nil
+      Recorder.lock.synchronize { AbortRecorder.events << "abort" }
+    end
+
+    def close : Nil
+      Recorder.lock.synchronize { AbortRecorder.events << "close" }
+      super
+    end
+  end
+
   def self.frame(index : Int) : Garnet::App::Frame
     Garnet::App::Frame.new(Garnet::Graphics::Drawing.record { }, 4, 4, 4, 4, Garnet::Color.new(0_f32, 0_f32, 0_f32, 1_f32), index.to_u64)
   end
@@ -78,6 +91,13 @@ describe Garnet::App::PipelinedPresenter do
     presenter.target(Pointer(Void).null, Pointer(Void).null)
     presenter.close
     lock.synchronize { released.sort }.should eq([0x10_u64, 0x30_u64])
+  end
+
+  it "signals request_abort on the inner presenter before closing" do
+    PipelinedSpec::AbortRecorder.events.clear
+    presenter = Garnet::App::PipelinedPresenter.new(-> { PipelinedSpec::AbortRecorder.new.as(Garnet::App::Presenter) })
+    presenter.close
+    PipelinedSpec::AbortRecorder.events.should eq(["abort", "close"])
   end
 end
 

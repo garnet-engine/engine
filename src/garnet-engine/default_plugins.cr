@@ -55,6 +55,8 @@ module Garnet
                    motion : Bool = false,
                    input_tick_mode : Input::Plugin::TickMode = Input::Plugin::TickMode::Fixed,
                    texture_resolver : Proc(String, Graphics::Texture?)? = nil,
+                   auto_lod : Bool = true,
+                   lod_config : Scene::AutoLODConfig3D = Scene::AutoLODConfig3D.new,
                    configure : Proc(SceneData::Registry, Nil)? = nil)
       super()
 
@@ -62,6 +64,7 @@ module Garnet
       resolved_title = title || default_title(resolved_dir)
       resolved_tex = texture_resolver || default_texture_resolver(resolved_dir)
       resolved_model = default_model_loader(resolved_dir)
+      resolved_lod_model = default_lod_model_loader(resolved_dir)
 
       add(Garnet::Input::Plugin.new(tick_mode: input_tick_mode))
       add(Garnet::Scene::Plugin.new)
@@ -126,7 +129,8 @@ module Garnet
       add(Garnet::Scene::Atmosphere3DPlugin.new(texture_resolver: resolved_tex))
       add(Garnet::Scene::CharacterController3DPlugin.new)
       add(Garnet::Scene::CameraFollow3DPlugin.new)
-      add(Garnet::Scene::Model3DLoaderPlugin.new(resolved_model))
+      add(Garnet::Scene::Model3DLoaderPlugin.new(resolved_model,
+        lod_loader: resolved_lod_model, auto_lod: auto_lod, lod_config: lod_config))
       add(Garnet::Scene::FloatingPopupPlugin.new)
     end
 
@@ -251,6 +255,25 @@ rescue Exception
       {% end %}
     end
 
+    private def default_lod_model_loader(project_dir : String?) : Scene::Model3DLoaderPlugin::LODLoader?
+      {% if Garnet.has_constant?(:GLTF) %}
+        roots = asset_search_roots(project_dir)
+        decoder = {% if Garnet::Graphics.has_constant?(:STBDecoder) %}Graphics::STBDecoder.new{% else %}nil{% end %}
+        ->(id : String) : Array(Scene::Components::LODDrawablesLevel3D)? do
+          asset = load_gltf(id, roots, decoder) || return nil
+          if asset.has_lods?
+            asset.pose.lod_chain.map do |tier|
+              Scene::Components::LODDrawablesLevel3D.new(tier.draws, tier.min_screen_fraction, tier.error)
+            end
+          else
+            [Scene::Components::LODDrawablesLevel3D.new(asset.pose.draws, 0_f32, 0_f32)]
+          end
+        end
+      {% else %}
+        nil
+      {% end %}
+    end
+
     # Vertex positions of a glTF model in its own space, posed as it loads,
     # for `Collider#mesh` hulls. Skips textures.
     private def default_mesh_points(project_dir : String?) : Proc(String, Array(Math::Vec3)?)?
@@ -272,11 +295,13 @@ rescue Exception
     end
 
     # Loads a glTF model by asset id from *roots*, or `nil`. Only called when
-    # garnet-model-gltf is loaded.
+    # garnet-model-gltf is loaded. Honors optional `.garnet.json` sidecar
+    # `max_texture_size` and `mipmaps` settings non-destructively.
     private def load_gltf(id : String, roots : Array(String), decoder)
       {% if Garnet.has_constant?(:GLTF) %}
         path = find_asset_file(id, roots) || return nil
         base_dir = File.dirname(path)
+        mipmaps, max_tex = model_sidecar_options(path)
         Garnet::GLTF.load(
           Content::FileSource.new(path),
           resolve: ->(uri : String) : Content::Source {
@@ -284,10 +309,27 @@ rescue Exception
             Content::FileSource.new(candidate)
           },
           decoder: decoder,
+          mipmaps: mipmaps,
+          max_texture_size: max_tex,
         )
       {% end %}
     rescue Exception
       nil
+    end
+
+    private def model_sidecar_options(path : String) : Tuple(Bool, Int32)
+      sidecar = "#{path}#{Content::AssetDatabase::SIDECAR}"
+      return {true, 0} unless File.file?(sidecar)
+      parsed = JSON.parse(File.read(sidecar))
+      settings = parsed["settings"]? || return {true, 0}
+      platforms = {% if flag?(:ios) %} ["ios", "metal"] {% elsif flag?(:android) %} ["android", "gl"] {% elsif flag?(:wasm32) %} ["web", "gl"] {% else %} ["desktop"] {% end %}
+      resolved = Content::Importer.resolve_settings(settings, platforms)
+      mipmaps = resolved["mipmaps"]?.try(&.as_bool?)
+      mipmaps = true if mipmaps.nil?
+      max_tex = resolved["max_texture_size"]?.try { |v| v.as_i? || v.as_i64?.try(&.to_i) } || 0
+      {mipmaps, max_tex}
+    rescue Exception
+      {true, 0}
     end
 
     private def asset_search_roots(project_dir : String?) : Array(String)
