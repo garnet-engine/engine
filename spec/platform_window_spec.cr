@@ -2,7 +2,51 @@ require "spec"
 require "../src/garnet-engine/desktop"
 require "garnet-platform/testing"
 
+private class ResizeTestWindow < Garnet::Platform::MockWindow
+  property callback : Proc(Nil)?
+
+  def on_live_resize(&block : -> Nil) : Nil
+    @callback = block
+  end
+
+  def clear_live_resize : Nil
+    @callback = nil
+  end
+end
+
 describe Garnet::App::PlatformWindow do
+  it "applies custom titlebar actions once and disconnects resize before closing" do
+    world = Garnet::World.new
+    world.add_plugin(Garnet::Input::Plugin.new)
+    world.add_resource(Garnet::App::Viewport.new)
+    window = Garnet::App::Window.new(800, 600, unified_titlebar: true, titlebar_height: 48, dark_appearance: true)
+    world.add_resource(window)
+    mock = ResizeTestWindow.new
+    mock.titlebar_insets = {98, 0}
+    host = Garnet::App::PlatformWindow.new(mock, world)
+    window.titlebar_insets.should eq({98, 0})
+    window.toggle_maximize
+    window.minimize
+    window.begin_drag
+    host.apply(window)
+    mock.dark_appearance.should be_true
+    window.dark_appearance = false
+    host.apply(window)
+    mock.dark_appearance.should be_false
+    {mock.maximize_count, mock.minimize_count, mock.drag_count}.should eq({1, 1, 1})
+
+    count = 0
+    host.on_live_resize { count += 1 }
+    mock.callback.try &.call
+    count.should eq(1)
+    host.close
+    mock.callback.should be_nil
+    host.on_live_resize { count += 1 }
+    mock.callback.should be_nil
+  ensure
+    world.try &.close
+  end
+
   it "bridges Platform::Window events into Input::Devices, updates Viewport/Screen metrics, and syncs cursor" do
     world = Garnet::World.new
     world.add_plugin(Garnet::Input::Plugin.new)

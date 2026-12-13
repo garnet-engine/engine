@@ -98,6 +98,16 @@ mode; changes apply before the next frame. With a `Garnet::Settings` resource
 on every change, so a settings menu only edits the settings
 (`display_settings: false` opts out). Vsync applies to OpenGL and Metal.
 
+For a custom titlebar set `unified_titlebar: true` on `App::Desktop`. Use
+`App::Window#titlebar_insets` to leave room for native controls. The host
+consumes `toggle_maximize`, `minimize` and `begin_drag` once per request on
+supported platforms. `dark_appearance` controls the appearance of the
+native window. A pipelined presenter can `flush` queued frames before
+returning control to a native resize callback.
+
+`DefaultPlugins` installs `SceneData::AnimatorPlugin` for scene-authored
+animation clips and graphs, including in headless projects.
+
 Set `Input::Devices#pointer_lock = true` for mouse look: the cursor is hidden
 and held in the window while it has focus, and `Mouse#delta` keeps reporting
 relative movement. A running `App::Capture` never pauses for lost focus,

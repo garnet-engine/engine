@@ -56,10 +56,13 @@ describe Garnet::App::PipelinedPresenter do
     presenter = Garnet::App::PipelinedPresenter.new(-> { PipelinedSpec::Recorder.new.as(Garnet::App::Presenter) })
     presenter.pipelined?.should eq(Garnet::Jobs::PARALLEL)
     5.times { |index| presenter.submit(PipelinedSpec.frame(index)) }
+    presenter.flush
+    PipelinedSpec::Recorder.log.last[1].should eq(4_u64)
     image = presenter.readback.not_nil!
     # Readback runs after every frame pushed before it.
     image.pixels[0].should eq(4)
     presenter.close
+    presenter.flush
     presenter.close
     log = PipelinedSpec::Recorder.log
     log.map(&.[0]).should eq(["create", "submit", "submit", "submit", "submit", "submit", "readback", "close"])

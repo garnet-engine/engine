@@ -114,6 +114,7 @@ module Garnet
         scene: scene,
         scene_source: scene_source,
       ))
+      add(Garnet::SceneData::AnimatorPlugin.new)
       {% if Garnet.has_constant?(:Physics3D) && Garnet::Physics3D.has_constant?(:Scene) %}
         add(Garnet::Physics3D::Scene::Plugin.new(mesh_points: default_mesh_points(resolved_dir)))
         {% if Garnet::Physics3D::Scene.has_constant?(:TriggersPlugin) %}

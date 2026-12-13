@@ -104,6 +104,10 @@ module Garnet::App
       false
     end
 
+    # Waits until all previously submitted frames have been presented.
+    def flush : Nil
+    end
+
     # The renderer's resident cache, for `#release`. `nil` when the
     # presenter has no renderer (yet).
     protected def cache : Graphics::ResidentCache?

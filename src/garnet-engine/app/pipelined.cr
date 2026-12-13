@@ -88,6 +88,11 @@ module Garnet::App
       @pipeline.threaded?
     end
 
+    # Waits until every frame queued on the render thread has finished presenting.
+    def flush : Nil
+      @pipeline.flush unless @closed
+    end
+
     # The renderer lives on the render thread, so there is none to profile
     # on the calling thread; see `#pass_feed=`.
     def drawing_renderer : Graphics::DrawingRenderer?
