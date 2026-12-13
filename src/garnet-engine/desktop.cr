@@ -309,8 +309,9 @@ module Garnet::App
         {% end %}
       in .metal?
         {% if (flag?(:garnet_metal) || flag?(:garnet_backend_metal)) %}
-          AppKit::MetalWindow.open(width, height, app.title) do |window|
-            window.visible = false unless visible
+          # Ordering a window out after opening it has already made the
+          # app active. Hidden captures must never take the player's focus.
+          AppKit::MetalWindow.open(width, height, app.title, visible: visible) do |window|
             parallel_decode = ->(count : Int32, body : Proc(Int32, Nil)) do
               Garnet::Jobs.shared.parallel_for(count, chunk_size: 1) do |range, _|
                 range.each { |idx| body.call(idx) }
