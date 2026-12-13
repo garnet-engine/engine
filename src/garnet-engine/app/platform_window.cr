@@ -17,11 +17,16 @@ module Garnet::App
     @devices : Input::Devices
     @viewport : Viewport
     @cursor_applied : Input::Cursor? = nil
+    @applied : UInt64? = nil
+    @dark_applied : Bool? = nil
+    @vsync_applied : Bool? = nil
+    @mode_applied : Window::Mode = Window::Mode::Windowed
     @closed = false
 
     def initialize(@window : W, world : World)
       @devices = world.resource(Input::Devices)
       @viewport = world.resource(Viewport)
+      world.resource?(Window).try(&.titlebar_insets=(@window.titlebar_insets))
     end
 
     def poll : Nil
@@ -49,7 +54,28 @@ module Garnet::App
     end
 
     def before_frame(world : World) : Nil
+      world.resource?(Window).try { |app_win| apply(app_win) }
       update_metrics(world, @window.logical_size, @window.framebuffer_size)
+    end
+
+    def apply(app_win : Window) : Nil
+      return if @applied == app_win.revision
+      @applied = app_win.revision
+      if @vsync_applied != app_win.vsync?
+        @window.vsync = app_win.vsync?
+        @vsync_applied = app_win.vsync?
+      end
+      if @mode_applied != app_win.mode
+        @window.mode = Platform::WindowMode.new(app_win.mode.value)
+        @mode_applied = app_win.mode
+      end
+      if !(dark = app_win.dark_appearance).nil? && dark != @dark_applied
+        @window.dark_appearance = dark
+        @dark_applied = dark
+      end
+      @window.toggle_maximize if app_win.take_pending_maximize?
+      @window.minimize if app_win.take_pending_minimize?
+      @window.begin_drag if app_win.take_pending_drag?
     end
 
     def after_frame(world : World) : Nil
@@ -61,8 +87,18 @@ module Garnet::App
       end
     end
 
+    def on_live_resize(&block : -> Nil) : Nil
+      return if @closed || @window.closed?
+      @window.on_live_resize(&block)
+    end
+
+    def clear_live_resize : Nil
+      @window.clear_live_resize unless @window.closed?
+    end
+
     def close : Nil
       return if @closed
+      clear_live_resize
       @closed = true
     end
 

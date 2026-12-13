@@ -43,11 +43,26 @@ module Garnet::App
     # Video mode for `Mode::Fullscreen` (the closest the monitor offers), or
     # `nil` for the monitor's current mode. GLFW hosts only.
     getter fullscreen_size : Tuple(Int32, Int32)? = nil
+    # Whether the native OS titlebar is merged into the window content area.
+    getter? unified_titlebar : Bool
+    # Logical height of the merged titlebar / toolbar area in points.
+    getter titlebar_height : Int32
+    # Horizontal `{left, right}` insets in logical points reserved for native OS
+    # window controls in a merged titlebar (populated by the active host).
+    property titlebar_insets : Tuple(Int32, Int32) = {0, 0}
+    # Explicit OS chrome appearance (`true` = dark, `false` = light, `nil` = OS default).
+    getter dark_appearance : Bool?
     # Increases on every effective change; hosts compare it to what they applied.
     getter revision = 0_u64
 
+    @pending_maximize = false
+    @pending_minimize = false
+    @pending_drag = false
+
     def initialize(@width : Int32, @height : Int32, *, @mode : Mode = Mode::Windowed, @vsync : Bool = true,
-                   @min_size : Tuple(Int32, Int32)? = nil, @monitor : Int32 = 0)
+                   @min_size : Tuple(Int32, Int32)? = nil, @monitor : Int32 = 0,
+                   @unified_titlebar : Bool = false, @titlebar_height : Int32 = 44,
+                   @dark_appearance : Bool? = nil)
       check_size(@width, @height)
       @min_size.try { |size| check_size(*size) }
     end
@@ -94,6 +109,51 @@ module Garnet::App
     # Reports whether the window should cover a monitor.
     def full_screen? : Bool
       !@mode.windowed?
+    end
+
+    # Sets the native OS window chrome appearance (`true` = dark, `false` = light).
+    def dark_appearance=(value : Bool?) : Bool?
+      changed unless value == @dark_appearance
+      @dark_appearance = value
+    end
+
+    # Requests a cross-platform maximize / zoom / restore toggle before the next frame.
+    def toggle_maximize : Nil
+      @pending_maximize = true
+      changed
+    end
+
+    # Requests minimizing / iconifying the window before the next frame.
+    def minimize : Nil
+      @pending_minimize = true
+      changed
+    end
+
+    # Requests starting an interactive OS window drag before the next frame.
+    def begin_drag : Nil
+      @pending_drag = true
+      changed
+    end
+
+    # :nodoc:
+    def take_pending_maximize? : Bool
+      return false unless @pending_maximize
+      @pending_maximize = false
+      true
+    end
+
+    # :nodoc:
+    def take_pending_minimize? : Bool
+      return false unless @pending_minimize
+      @pending_minimize = false
+      true
+    end
+
+    # :nodoc:
+    def take_pending_drag? : Bool
+      return false unless @pending_drag
+      @pending_drag = false
+      true
     end
 
     private def changed : Nil

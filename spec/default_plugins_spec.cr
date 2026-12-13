@@ -62,6 +62,7 @@ describe Garnet::DefaultPlugins do
       world.plugin?(Garnet::Physics3D::Scene::TriggersPlugin).should be_nil
       world.plugin?(Garnet::Physics3D::Scene::Plugin).should_not be_nil
       world.plugin?(CustomTriggerPlugin).should eq(custom)
+      world.plugin?(Garnet::SceneData::AnimatorPlugin).should_not be_nil
 
       # SchemaPlugin and LoaderPlugin stayed intact: trigger_zone schema still loads!
       world.frame(0.016_f32)

@@ -11,8 +11,10 @@ require "garnet-platform"
 {% elsif flag?(:garnet_host_platform) %}
   require "garnet-platform-glfw/platform"
 {% end %}
-require "garnet-platform-glfw/input"
-require "garnet-platform-glfw/display"
+{% unless flag?(:garnet_no_gl) && !flag?(:garnet_vulkan) && !flag?(:garnet_backend_vulkan) && !flag?(:garnet_d3d12) && !flag?(:garnet_backend_d3d12) %}
+  require "garnet-platform-glfw/input"
+  require "garnet-platform-glfw/display"
+{% end %}
 require "./app/window"
 {% unless flag?(:garnet_no_gl) %}
   require "garnet-renderer-gl"
@@ -137,6 +139,12 @@ module Garnet::App
     getter? vsync : Bool
     # Whether frames are submitted on a render thread.
     getter? pipelined : Bool
+    # Whether the native OS titlebar is merged into the window content area.
+    getter? unified_titlebar : Bool
+    # Logical height of the merged titlebar / toolbar area in points.
+    getter titlebar_height : Int32
+    # Optional explicit OS chrome appearance (`true` = dark, `false` = light).
+    getter dark_appearance : Bool?
     # The viewport installed by this plugin.
     getter viewport : Viewport
     @visible : Bool?
@@ -171,11 +179,13 @@ module Garnet::App
                    @capture_from_env : Bool = true, @gc_policy : GCPolicy? = nil, @pipelined : Bool = false,
                    min_size : Tuple(Int32, Int32)? = nil, window_mode : Window::Mode = Window::Mode::Windowed,
                    render_scale_base : Viewport::ScaleBase = Viewport::ScaleBase::Framebuffer,
-                   @display_settings : Bool = true)
+                   @display_settings : Bool = true, @unified_titlebar : Bool = false,
+                   @titlebar_height : Int32 = 44, @dark_appearance : Bool? = nil)
       raise ArgumentError.new("Window size must be positive") unless @width > 0 && @height > 0
       @visible = visible
       @viewport = Viewport.new(virtual_size, render_scale, integer_scaling, render_scale_base)
-      @window = Window.new(@width, @height, mode: window_mode, vsync: @vsync, min_size: min_size)
+      @window = Window.new(@width, @height, mode: window_mode, vsync: @vsync, min_size: min_size,
+        unified_titlebar: @unified_titlebar, titlebar_height: @titlebar_height, dark_appearance: @dark_appearance)
     end
 
     # The window resource installed by this plugin.
@@ -277,8 +287,12 @@ module Garnet::App
               height: height,
               title: app.title,
               visible: visible,
-              graphics: Platform::GraphicsAPI::OpenGL,
-              vsync: app.window.vsync?
+              graphics_api: Platform::GraphicsAPI::OpenGL,
+              vsync: app.window.vsync?,
+              min_size: app.window.min_size,
+              unified_titlebar: app.unified_titlebar?,
+              titlebar_height: app.titlebar_height,
+              dark_appearance: app.dark_appearance,
             )
             Desktop.open_platform_window(options) do |platform_window|
               platform_window.make_gl_context_current
@@ -311,7 +325,15 @@ module Garnet::App
         {% if (flag?(:garnet_metal) || flag?(:garnet_backend_metal)) %}
           # Ordering a window out after opening it has already made the
           # app active. Hidden captures must never take the player's focus.
-          AppKit::MetalWindow.open(width, height, app.title, visible: visible) do |window|
+          AppKit::MetalWindow.open(width, height, app.title, visible: false) do |window|
+            if app.unified_titlebar?
+              window.configure_unified_titlebar(app.titlebar_height.to_f64)
+              app.window.titlebar_insets = app.titlebar_height >= 48 ? {98, 0} : {84, 0}
+            end
+            if !(dark = app.dark_appearance).nil?
+              window.dark_appearance = dark
+            end
+            window.visible = true if visible
             parallel_decode = ->(count : Int32, body : Proc(Int32, Nil)) do
               Garnet::Jobs.shared.parallel_for(count, chunk_size: 1) do |range, _|
                 range.each { |idx| body.call(idx) }
@@ -323,7 +345,7 @@ module Garnet::App
                 r.parallel_for = parallel_decode
                 MetalPresenter.new(window, r, render_thread: true).as(Presenter)
               })
-              drive(world, AppKitWindow.new(window, world), presenter, window, nil)
+              drive(world, AppKitWindow.new(window, world, presenter), presenter, window, nil)
             else
               renderer = Metal::Renderer.new
               renderer.parallel_for = parallel_decode
@@ -401,84 +423,125 @@ module Garnet::App
     end
   end
 
-  # `Host` adapter for any GLFW window (OpenGL or Vulkan).
-  #
-  # Before each frame it applies `App::Window` changes (mode, size, minimum
-  # size and, given a *vsync* hook, vsync); after it, the cursor shape and
-  # `Input::Devices#pointer_lock?`.
-  class GLFWWindow
-    include Host
-    include Closable
-    include WindowMetrics
-    @input : Platform::GLFWInput
-    @display : Platform::GLFWDisplay
-    @applied : UInt64? = nil
-    @vsync_applied : Bool? = nil
-    @min_size_applied : Tuple(Int32, Int32)? = nil
+  {% unless flag?(:garnet_no_gl) && !flag?(:garnet_vulkan) && !flag?(:garnet_backend_vulkan) && !flag?(:garnet_d3d12) && !flag?(:garnet_backend_d3d12) %}
+    # `Host` adapter for any GLFW window (OpenGL or Vulkan).
+    #
+    # Before each frame it applies `App::Window` changes (mode, size, minimum
+    # size and, given a *vsync* hook, vsync); after it, the cursor shape and
+    # `Input::Devices#pointer_lock?`.
+    class GLFWWindow
+      include Host
+      include Closable
+      include WindowMetrics
+      @input : Platform::GLFWInput
+      @display : Platform::GLFWDisplay
+      @applied : UInt64? = nil
+      @vsync_applied : Bool? = nil
+      @min_size_applied : Tuple(Int32, Int32)? = nil
+      @live_resize : Proc(Nil)? = nil
+      @in_live_resize = false
+      @last_live_fb : Tuple(Int32, Int32)? = nil
 
-    def initialize(@window : ::GLFW::Window, world : World, @vsync : Proc(Bool, Nil)? = nil)
-      viewport = world.resource(Viewport)
-      @input = Platform::GLFWInput.new(@window, world.resource(Input::Devices),
-        ->(x : Float64, y : Float64) { viewport.to_logical(x, y) })
-      @display = Platform::GLFWDisplay.new(@window)
-    end
-
-    def poll : Nil
-      ::GLFW.poll_events
-      @input.poll_gamepads
-    end
-
-    def close_requested? : Bool
-      @window.should_close?
-    end
-
-    def focused? : Bool
-      @window.attribute(::GLFW::WindowHint::Focused) != 0
-    end
-
-    def drawable? : Bool
-      return false if @window.attribute(::GLFW::WindowHint::Iconified) != 0
-      width, height = @window.framebuffer_size
-      width > 0 && height > 0
-    end
-
-    def wait(timeout : Time::Span) : Nil
-      ::GLFW.wait_events(timeout.total_seconds)
-    end
-
-    def before_frame(world : World) : Nil
-      world.resource?(Window).try { |window| apply(window) }
-      update_metrics(world, @window.size, @window.framebuffer_size)
-    end
-
-    def after_frame(world : World) : Nil
-      @input.sync_cursor
-      @input.sync_haptics
-    end
-
-    def close : Nil
-      @input.close
-    end
-
-    # Applies *window* if it changed since the last call. A platform refusal
-    # (no monitor, say) is reported once on STDERR and the frame goes on.
-    def apply(window : Window) : Nil
-      return if @applied == window.revision
-      @applied = window.revision
-      if (hook = @vsync) && @vsync_applied != window.vsync?
-        hook.call(window.vsync?)
-        @vsync_applied = window.vsync?
+      def initialize(@window : ::GLFW::Window, world : World, @vsync : Proc(Bool, Nil)? = nil)
+        viewport = world.resource(Viewport)
+        @input = Platform::GLFWInput.new(@window, world.resource(Input::Devices),
+          ->(x : Float64, y : Float64) { viewport.to_logical(x, y) })
+        @display = Platform::GLFWDisplay.new(@window)
       end
-      if @min_size_applied != window.min_size
-        @display.min_size = window.min_size
-        @min_size_applied = window.min_size
+
+      def poll : Nil
+        ::GLFW.poll_events
+        @input.poll_gamepads
       end
-      @display.apply(Platform::GLFWDisplay::Mode.new(window.mode.value), window.width, window.height, window.monitor,
-        fullscreen_size: window.fullscreen_size)
-    rescue ex : ::GLFW::Error
-      STDERR.puts "App::Window: could not apply #{window.mode} #{window.width}x#{window.height}: #{ex.message}"
+
+      def close_requested? : Bool
+        @window.should_close?
+      end
+
+      def focused? : Bool
+        @window.attribute(::GLFW::WindowHint::Focused) != 0
+      end
+
+      def drawable? : Bool
+        return false if @window.attribute(::GLFW::WindowHint::Iconified) != 0
+        width, height = @window.framebuffer_size
+        width > 0 && height > 0
+      end
+
+      def wait(timeout : Time::Span) : Nil
+        ::GLFW.wait_events(timeout.total_seconds)
+      end
+
+      def before_frame(world : World) : Nil
+        world.resource?(Window).try { |window| apply(window) }
+        update_metrics(world, @window.size, @window.framebuffer_size)
+      end
+
+      def after_frame(world : World) : Nil
+        @input.sync_cursor
+        @input.sync_haptics
+      end
+
+      def on_live_resize(&block : -> Nil) : Nil
+        @live_resize = block
+        fire = ->(from_size : Bool) do
+          return if @in_live_resize || @window.closed? || @window.should_close?
+          fb = @window.framebuffer_size
+          return if !from_size && @last_live_fb == fb
+          @last_live_fb = fb
+          @in_live_resize = true
+          begin
+            @live_resize.try &.call
+          ensure
+            @in_live_resize = false
+          end
+        end
+        @window.on_framebuffer_size(immediate: true) { |_w, _h| fire.call(true) }
+        @window.on_refresh(immediate: true) { fire.call(false) }
+      end
+
+      def clear_live_resize : Nil
+        @live_resize = nil
+        @last_live_fb = nil
+        return if @window.closed?
+        @window.clear_refresh_callback
+        @window.clear_framebuffer_size_callback
+      end
+
+      def close : Nil
+        clear_live_resize
+        @input.close
+      end
+
+      # Applies *window* if it changed since the last call. A platform refusal
+      # (no monitor, say) is reported once on STDERR and the frame goes on.
+      def apply(window : Window) : Nil
+        return if @applied == window.revision
+        @applied = window.revision
+        if (hook = @vsync) && @vsync_applied != window.vsync?
+          hook.call(window.vsync?)
+          @vsync_applied = window.vsync?
+        end
+        if @min_size_applied != window.min_size
+          @display.min_size = window.min_size
+          @min_size_applied = window.min_size
+        end
+        @display.apply(Platform::GLFWDisplay::Mode.new(window.mode.value), window.width, window.height, window.monitor,
+          fullscreen_size: window.fullscreen_size)
+        if window.take_pending_maximize?
+          if @window.attribute(::GLFW::WindowHint::Maximized) != 0
+            @window.restore
+          else
+            @window.maximize
+          end
+        end
+        @window.iconify if window.take_pending_minimize?
+        window.take_pending_drag?
+      rescue ex : ::GLFW::Error
+        STDERR.puts "App::Window: could not apply #{window.mode} #{window.width}x#{window.height}: #{ex.message}"
+      end
     end
-  end
+  {% end %}
 
   {% unless flag?(:garnet_no_gl) %}
     # Submits frames to OpenGL and swaps the GLFW window's buffers.
@@ -630,14 +693,15 @@ module Garnet::App
           texture = @renderer.render(frame.drawing, Graphics::RenderTarget.new(frame.width, frame.height))
           return if @renderer.aborted?
           handle = texture.to_gpu(@renderer).handle.handle
+          queue = @renderer.command_queue_handle
           if @render_thread
             window = @window
             raw = handle.handle
             presented = false
-            GCRuntime.blocking { presented = window.present_from_render_thread(raw) }
+            GCRuntime.blocking { presented = window.present_from_render_thread(raw, queue) }
             raise Error.new("Metal presentation failed: #{window.present_error}") unless presented
           else
-            @window.present(handle)
+            @window.present(handle, queue)
           end
           @last = texture
         end
@@ -691,14 +755,17 @@ module Garnet::App
       @applied : UInt64? = nil
       @vsync_applied : Bool? = nil
       @min_size_applied : Tuple(Int32, Int32)? = nil
+      @size_applied : Tuple(Int32, Int32)? = nil
       @mode_applied = Window::Mode::Windowed
+      @dark_applied : Bool? = nil
+      @cursor_applied : Input::Cursor? = nil
       @locked = false
       # Pointer position in points; while locked, a virtual position moved
       # by the raw deltas.
       @point_x = 0.0
       @point_y = 0.0
 
-      def initialize(@window : AppKit::MetalWindow, world : World)
+      def initialize(@window : AppKit::MetalWindow, world : World, @presenter : Presenter? = nil)
         @devices = world.resource(Input::Devices)
         @viewport = world.resource(Viewport)
         @devices.clipboard = Pasteboard.new
@@ -721,10 +788,25 @@ module Garnet::App
           @window.mode = AppKit::MetalWindow::Mode.new(window.mode.value)
           @mode_applied = window.mode
         end
-        @window.size = window.size if window.mode.windowed?
+        if !(dark = window.dark_appearance).nil? && dark != @dark_applied
+          @window.dark_appearance = dark
+          @dark_applied = dark
+        end
+        @window.zoom if window.take_pending_maximize?
+        @window.minimize if window.take_pending_minimize?
+        @window.begin_drag if window.take_pending_drag?
+        if window.mode.windowed? && @size_applied != window.size
+          @window.size = window.size
+          @size_applied = window.size
+        end
       end
 
       def after_frame(world : World) : Nil
+        cursor = @devices.cursor
+        if cursor != @cursor_applied
+          @window.cursor_shape = cursor.value
+          @cursor_applied = cursor
+        end
         lock = @devices.pointer_lock?
         return if lock == @locked
         @locked = lock
@@ -761,7 +843,25 @@ module Garnet::App
         update_metrics(world, @window.logical_size, @window.framebuffer_size)
       end
 
+      def on_live_resize(&block : -> Nil) : Nil
+        @window.on_live_resize do
+          @presenter.try &.flush
+          @window.begin_live_resize_frame
+          begin
+            block.call
+            @presenter.try &.flush
+          ensure
+            @window.end_live_resize_frame
+          end
+        end
+      end
+
+      def clear_live_resize : Nil
+        @window.clear_live_resize
+      end
+
       def close : Nil
+        clear_live_resize
         @window.pointer_lock = false if @locked
         @devices.clipboard = nil
       end
