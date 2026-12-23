@@ -39,9 +39,16 @@
 
   {% unless flag?(:garnet_no_gl) %}
     it "routes a Cocoa accessibility press through the GLFW player UI plugin" do
-      Garnet::Platform::GLFWHost.open(240, 160, "Menu", visible: false) do |host|
+      # The player needs a Cocoa window for accessibility, even on runners
+      # where NSGL cannot provide an OpenGL pixel format.
+      GLFW.run do
+        GLFW.default_window_hints
+        GLFW.window_hint(GLFW::WindowHint::Visible, false)
+        GLFW.window_hint(GLFW::WindowHint::ClientAPI, GLFW::ClientAPI::None)
+        window = GLFW::Window.new(240, 160, "Menu")
+        window.attribute(GLFW::WindowHint::ClientAPI).should eq(GLFW::ClientAPI::None.value)
         world = menu_world
-        verify_native_menu(world, Garnet::App::GLFWWindow.new(host.window, world), host.window.cocoa_window)
+        verify_native_menu(world, Garnet::App::GLFWWindow.new(window, world), window.cocoa_window)
       end
     end
   {% end %}
