@@ -80,6 +80,7 @@ module Garnet::App
 
     def after_frame(world : World) : Nil
       return if @closed || @window.closed?
+      present_accessibility(world) { @window.native_handles.ns_window }
       cursor = @devices.cursor
       if cursor != @cursor_applied
         @window.cursor = cursor
@@ -98,6 +99,7 @@ module Garnet::App
 
     def close : Nil
       return if @closed
+      close_accessibility
       clear_live_resize
       @closed = true
     end

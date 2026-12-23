@@ -40,6 +40,9 @@ jobs:
       - name: Run specs
         run: CRYSTAL_PATH="$(crystal env CRYSTAL_PATH):src" crystal spec -Dpreview_mt -Dexecution_context
 
+      - name: Exercise the native Metal window and menu
+        run: CRYSTAL_PATH="$(crystal env CRYSTAL_PATH):src" crystal spec -Dpreview_mt -Dexecution_context -Dgarnet_metal spec/appkit_pointer_spec.cr spec/macos_ui_spec.cr
+
       - name: Run profiling recorder specs
         run: CRYSTAL_PATH="$(crystal env CRYSTAL_PATH):src" crystal spec -Dpreview_mt -Dexecution_context -Dgarnet_profile spec/render_profile_spec.cr
 

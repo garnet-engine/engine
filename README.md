@@ -116,8 +116,17 @@ whatever the plugin order.
 Gamepad rumble requested through `Input::Devices#haptics` (or
 `Gamepad#rumble`) plays after each frame on the GLFW hosts: XInput on
 Windows, GameController haptics on macOS and SDL's drivers with
-`gamepads: :sdl` (see the `garnet-platform-glfw` README). The AppKit Metal
-window has no gamepads yet. Pen tablets report pressure, tilt and the
+`gamepads: :sdl` (see the `garnet-platform-glfw` README). On macOS the AppKit Metal player polls
+extended gamepads through Game Controller and passes snapshots to
+`Input::Devices`. Rumble remains specific to GLFW.
+
+On macOS, players with a `Garnet::UI::Plugin` publish the current screen
+to AppKit accessibility. Native controls follow the logical viewport,
+including letterbox offsets. Press actions reach the UI router before the
+next frame. This also works when the UI plugin is required after the
+desktop entry point. Games without Garnet UI need no additional shard.
+
+Pen tablets report pressure, tilt and the
 eraser through `Mouse#pressure`, `#tilt_x`, `#tilt_y` and `#pointer_type` on
 macOS (GLFW and AppKit windows) and Windows; a mouse reads pressure 1 while
 its left button is down.

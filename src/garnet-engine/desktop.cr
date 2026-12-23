@@ -1,5 +1,9 @@
 require "../garnet-engine"
 require "garnet-platform"
+{% if flag?(:darwin) && !flag?(:ios) %}
+  require "garnet-platform/macos_accessibility"
+  require "garnet-platform/macos_gamepads"
+{% end %}
 {% if flag?(:garnet_host_appkit) && flag?(:darwin) %}
   require "garnet-platform-appkit"
 {% elsif flag?(:garnet_host_win32) && flag?(:win32) %}
@@ -416,10 +420,47 @@ module Garnet::App
 
   # Updates `Viewport` and `Scene::Screen` for a window before a frame.
   module WindowMetrics
+    {% if flag?(:darwin) && !flag?(:ios) %}
+      @accessibility : Platform::MacAccessibility?
+    {% end %}
+
+    # The desktop entry point also supports games built without garnet-ui.
+    private def present_accessibility(world : World, &)
+      {% if flag?(:darwin) && !flag?(:ios) && Garnet.has_constant?("UI") && Garnet::UI.has_constant?("Plugin") %}
+        ui = world.plugin?(Garnet::UI::Plugin)
+        viewport = world.resource(Viewport)
+        width, height = viewport.target_width, viewport.target_height
+        unless ui && width > 0 && height > 0
+          @accessibility.try &.present(nil)
+          return
+        end
+        bridge = @accessibility ||= Platform::MacAccessibility.new(yield)
+        if viewport.letterboxed?
+          bridge.present(ui.frame, {viewport.offset_x / width, viewport.offset_y / height,
+                                    viewport.logical_width * viewport.scale / width,
+                                    viewport.logical_height * viewport.scale / height})
+        else
+          bridge.present(ui.frame)
+        end
+      {% end %}
+    end
+
+    private def close_accessibility : Nil
+      {% if flag?(:darwin) && !flag?(:ios) %}
+        @accessibility.try &.close
+        @accessibility = nil
+      {% end %}
+    end
+
     private def update_metrics(world : World, points : Tuple(Number, Number), pixels : Tuple(Int32, Int32)) : Nil
       viewport = world.resource(Viewport)
       viewport.update(points[0], points[1], pixels[0], pixels[1])
       viewport.apply(world.resource(Scene::Screen))
+      {% if flag?(:darwin) && !flag?(:ios) && Garnet.has_constant?("UI") && Garnet::UI.has_constant?("Plugin") %}
+        if bridge = @accessibility
+          world.plugin?(Garnet::UI::Plugin).try { |ui| bridge.dispatch(ui.router) }
+        end
+      {% end %}
     end
   end
 
@@ -478,6 +519,7 @@ module Garnet::App
       end
 
       def after_frame(world : World) : Nil
+        present_accessibility(world) { @window.cocoa_window }
         @input.sync_cursor
         @input.sync_haptics
       end
@@ -509,6 +551,7 @@ module Garnet::App
       end
 
       def close : Nil
+        close_accessibility
         clear_live_resize
         @input.close
       end
@@ -802,6 +845,7 @@ module Garnet::App
       end
 
       def after_frame(world : World) : Nil
+        present_accessibility(world) { @window.ns_window }
         cursor = @devices.cursor
         if cursor != @cursor_applied
           @window.cursor_shape = cursor.value
@@ -818,6 +862,7 @@ module Garnet::App
       def poll : Nil
         @window.poll_events
         @window.each_event { |event| feed(event) }
+        @devices.poll_gamepads(Platform::MacGamepads.samples)
       end
 
       def close_requested? : Bool
@@ -861,6 +906,7 @@ module Garnet::App
       end
 
       def close : Nil
+        close_accessibility
         clear_live_resize
         @window.pointer_lock = false if @locked
         @devices.clipboard = nil
