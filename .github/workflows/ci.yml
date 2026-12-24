@@ -53,6 +53,7 @@ jobs:
       run:
         shell: bash
     env:
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\vcpkg-cache
       GLFW_VERSION: "3.4"
       MESA_VERSION: "26.3.1"
     steps:
@@ -72,6 +73,23 @@ jobs:
           glfw_lib="$RUNNER_TEMP/glfw-${GLFW_VERSION}.bin.WIN64/lib-vc2022"
           test -s "$glfw_lib/glfw3.lib"
           echo "CRYSTAL_LIBRARY_PATH=$(crystal env CRYSTAL_LIBRARY_PATH);$(cygpath -w "$glfw_lib")" >> "$GITHUB_ENV"
+
+      # The IME integration spec lays out a real text field. Append the
+      # import libraries to the GLFW path and expose the runtime DLLs.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: vcpkg-cache
+          key: vcpkg-x64-windows-harfbuzz-core-fribidi-libunibreak-${{ github.run_id }}
+          restore-keys: vcpkg-x64-windows-harfbuzz-core-fribidi-libunibreak-
+
+      - name: Install harfbuzz, fribidi, libunibreak with vcpkg
+        run: |
+          mkdir -p vcpkg-cache
+          vcpkg_root="$(cygpath -u "$VCPKG_INSTALLATION_ROOT")"
+          "$vcpkg_root/vcpkg" install "harfbuzz[core]" fribidi libunibreak --triplet x64-windows
+          installed="$vcpkg_root/installed/x64-windows"
+          echo "CRYSTAL_LIBRARY_PATH=${CRYSTAL_LIBRARY_PATH};$(cygpath -w "$installed/lib")" >> "$GITHUB_ENV"
+          cygpath -w "$installed/bin" >> "$GITHUB_PATH"
 
       # The runners have no GPU and Windows' own opengl32.dll stops at
       # OpenGL 1.1. Mesa's llvmpipe opengl32.dll, placed beside the

@@ -3,6 +3,12 @@
 The shared runtime advances a `Garnet::World` from the host clock. Compose it
 with the renderer, input, physics and audio shards your game uses.
 
+With the UI plugin installed, the desktop platform adapter and AppKit Metal
+host position the native input method at the focused caret. They convert
+logical coordinates through render scaling and letterboxing into window
+points. Hosts that support marked text deliver previews separately from
+committed input. Blurring the field closes the composition.
+
 ## Installation
 
 1. Add the dependency to your `shard.yml`:
@@ -394,6 +400,12 @@ runtime DLLs and any other imported DLLs beside it (see the
 driver, such as CI runners, can run it on Mesa's llvmpipe by placing its
 `opengl32.dll` beside the executable; the engine's Windows CI job runs the
 specs that way.
+
+The engine specs lay out a text field for native input method tests.
+Install `harfbuzz[core]`, `fribidi` and `libunibreak` with the vcpkg
+`x64-windows` triplet. Append its `installed/x64-windows/lib` directory
+to `CRYSTAL_LIBRARY_PATH` alongside GLFW and add `installed/x64-windows/bin`
+to `PATH` so the test executable can load the DLLs.
 
 ## Development
 

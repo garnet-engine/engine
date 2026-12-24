@@ -1,4 +1,7 @@
 require "spec"
+require "garnet-ui/plugin"
+require "garnet-text-harfbuzz"
+require "harfbuzz/testing"
 require "../src/garnet-engine/desktop"
 require "garnet-platform/testing"
 
@@ -88,4 +91,42 @@ describe Garnet::App::PlatformWindow do
     host.close
     world.close
   end
+end
+
+it "projects an active IME caret through letterboxing and sends composition only to the editor" do
+  world = Garnet::World.new
+  input = world.add_plugin(Garnet::Input::Plugin.new(tick_mode: :frame))
+  world.add_resource(Garnet::Scene::Screen.new)
+  world.add_resource(Garnet::App::Viewport.new(virtual_size: {160, 160}))
+  mock = Garnet::Platform::MockWindow.new(logical_size: {480, 320}, framebuffer_size: {960, 640})
+  host = Garnet::App::PlatformWindow.new(mock, world)
+  font = Garnet::Text::HarfBuzzFont.new(Garnet::Content::FileSource.new(HarfBuzz::Testing::SANS))
+  field = Garnet::UI::TextField.new("", Garnet::Text::FontFamily.new([font.as(Garnet::Text::Font)]))
+  node = Garnet::UI::Widgets.text_field(field)
+  ui = world.add_plugin(Garnet::UI::Plugin.new(node))
+  host.before_frame(world)
+  world.frame(0_f32)
+  ui.router.focus_entity(node).should be_true
+  world.frame(0_f32)
+  host.after_frame(world)
+  rect = ui.router.text_input_rect || fail("Focused field has no caret")
+  mock.text_input_rect.should eq({80 + (rect.x * 2).round.to_i, (rect.y * 2).round.to_i,
+                                  (rect.width * 2).round.to_i, (rect.height * 2).round.to_i})
+  mock.push(Garnet::Platform::WindowEvent.text_editing("みず"))
+  host.poll
+  world.frame(0_f32)
+  field.buffer.display.should eq("みず")
+  field.buffer.text.should be_empty
+  mock.push(Garnet::Platform::WindowEvent.text_editing(""))
+  mock.push(Garnet::Platform::WindowEvent.text("水"))
+  host.poll
+  world.frame(0_f32)
+  field.buffer.text.should eq("水")
+  input.devices.text.should be_empty
+  ui.router.blur
+  host.after_frame(world)
+  mock.text_input_rect.should be_nil
+ensure
+  host.try &.close
+  world.try &.close
 end

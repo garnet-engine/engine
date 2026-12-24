@@ -424,6 +424,30 @@ module Garnet::App
       @accessibility : Platform::MacAccessibility?
     {% end %}
 
+    @last_text_rect : Tuple(Int32, Int32, Int32, Int32)?
+
+    # Invert Viewport#to_logical. The native text service expects window
+    # points even when the UI is letterboxed or rendered off screen at 2x.
+    private def sync_text_input(world : World) : Nil
+      {% if Garnet.has_constant?("UI") && Garnet::UI.has_constant?("Plugin") %}
+        bounds = world.plugin?(Garnet::UI::Plugin).try &.router.text_input_rect
+        viewport = world.resource(Viewport)
+        rect = if bounds && viewport.target_width > 0 && viewport.target_height > 0
+                 sx = viewport.window_width / viewport.target_width
+                 sy = viewport.window_height / viewport.target_height
+                 {
+                   ((viewport.offset_x + bounds.x * viewport.scale) * sx).round.to_i,
+                   ((viewport.offset_y + bounds.y * viewport.scale) * sy).round.to_i,
+                   {(bounds.width * viewport.scale * sx).round.to_i, 1}.max,
+                   {(bounds.height * viewport.scale * sy).round.to_i, 1}.max,
+                 }
+               end
+        return if rect == @last_text_rect
+        @window.text_input_rect = rect
+        @last_text_rect = rect
+      {% end %}
+    end
+
     # The desktop entry point also supports games built without garnet-ui.
     private def present_accessibility(world : World, &)
       {% if flag?(:darwin) && !flag?(:ios) && Garnet.has_constant?("UI") && Garnet::UI.has_constant?("Plugin") %}
@@ -845,6 +869,7 @@ module Garnet::App
       end
 
       def after_frame(world : World) : Nil
+        sync_text_input(world)
         present_accessibility(world) { @window.ns_window }
         cursor = @devices.cursor
         if cursor != @cursor_applied
@@ -907,6 +932,7 @@ module Garnet::App
 
       def close : Nil
         close_accessibility
+        @window.text_input_rect = nil if @last_text_rect && !@window.closed?
         clear_live_resize
         @window.pointer_lock = false if @locked
         @devices.clipboard = nil
@@ -930,7 +956,12 @@ module Garnet::App
             AppKitWindow.pointer(event))
         in .mouse_move? then point(event)
         in .scroll?     then @devices.scroll(event.dx, event.dy)
-        in .text?       then event.character.try { |character| @devices.text(character) }
+        in .text?
+          if preview = event.preedit
+            @devices.text_preedit(preview)
+          else
+            event.character.try { |character| @devices.text(character) }
+          end
         in .focus_in?   then @devices.focus(true)
         in .focus_out?  then @devices.focus(false)
         in .mouse_exit? then @devices.mouse_leave

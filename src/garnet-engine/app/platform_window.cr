@@ -80,6 +80,7 @@ module Garnet::App
 
     def after_frame(world : World) : Nil
       return if @closed || @window.closed?
+      sync_text_input(world)
       present_accessibility(world) { @window.native_handles.ns_window }
       cursor = @devices.cursor
       if cursor != @cursor_applied
@@ -100,6 +101,7 @@ module Garnet::App
     def close : Nil
       return if @closed
       close_accessibility
+      @window.text_input_rect = nil if @last_text_rect && !@window.closed?
       clear_live_resize
       @closed = true
     end
@@ -124,7 +126,9 @@ module Garnet::App
         @devices.mouse_leave unless event.entered
       in .focus?
         @devices.focus(event.focused)
-      in .text_editing?, .resize?, .close_requested?, .drop_files?
+      in .text_editing?
+        @devices.text_preedit(event.text)
+      in .resize?, .close_requested?, .drop_files?
         # Handled by UIInput or the window state directly.
       end
     end
