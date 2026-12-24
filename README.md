@@ -3,6 +3,12 @@
 The shared runtime advances a `Garnet::World` from the host clock. Compose it
 with the renderer, input, physics and audio shards your game uses.
 
+With the UI plugin installed, the desktop platform adapter and AppKit Metal
+host position the native input method at the focused caret. They convert
+logical coordinates through render scaling and letterboxing into window
+points. Hosts that support marked text deliver previews separately from
+committed input. Blurring the field closes the composition.
+
 ## Installation
 
 1. Add the dependency to your `shard.yml`:
