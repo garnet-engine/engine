@@ -40,7 +40,7 @@ dependencies:
     github: garnet-engine/math
     branch: main
   kino:
-    github: garnet-engine/kino
+    github: kino-cr/kino
     branch: main
   garnet-renderer-gl:
     github: garnet-engine/renderer-gl
