@@ -63,7 +63,7 @@ jobs:
         with:
           crystal: 1.19.1
 
-      # MSVC compiles garnet-audio's native library.
+      # MSVC compiles kino-device's native library.
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
 
       - name: Install GLFW
@@ -103,14 +103,14 @@ jobs:
       - name: Install ffmpeg
         run: choco install ffmpeg --no-progress -y
 
-      # The specs link dependencies' native libraries: garnet-audio's
+      # The specs link dependencies' native libraries: kino-device's
       # (video_capture_spec mixes audio through it) and garnet-layout's Yoga
       # (garnet-ui lays out through it). The other postinstalls build
       # libraries no spec here links, so they are skipped.
       - name: Install shards
         run: |
           shards install --skip-postinstall
-          (cd lib/garnet-audio && cmake -P native/build.cmake)
+          (cd lib/kino-device && cmake -P native/build.cmake)
           (cd lib/garnet-layout && crystal run native/build.cr)
 
       # garnet-physics3d's Rapier library backs DefaultPlugins' collision.
